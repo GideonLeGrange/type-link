@@ -12,12 +12,16 @@ import java.time.LocalTime;
 import java.util.Collection;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static java.util.Optional.ofNullable;
 
 @SuppressWarnings("SwitchStatementWithTooFewBranches")
 public final class Virtual {
+
+    private static final Method MAP_KEY_SET = mapMethod("keySet");
+    private static final Method MAP_VALUES = mapMethod("values");
 
     public static Optional<VirtualMethod> lookupVirtual(Method method) throws DecoderException {
         return lookupVirtual(method.getDeclaringClass(), method.getName(), method.getParameterCount());
@@ -26,6 +30,9 @@ public final class Virtual {
     private static Optional<VirtualMethod> lookupVirtual(Class<?> targetClass, String methodName, int paramCount) throws DecoderException {
         if (Collection.class.isAssignableFrom(targetClass)) {
             return collection(methodName, paramCount);
+        }
+        if (Map.class.isAssignableFrom(targetClass)) {
+            return map(methodName, paramCount);
         }
         if (Number.class.isAssignableFrom(targetClass)) {
             return number(methodName, paramCount);
@@ -157,6 +164,33 @@ public final class Virtual {
             };
             default -> null;
         });
+    }
+
+    private static Optional<VirtualMethod> map(String methodName, int paramCount) throws DecoderException {
+        return ofNullable(switch (methodName) {
+            case "containsKey" -> switch (paramCount) {
+                case 1 -> new VirtualMethod(list -> new InSet(list.getLast(), new MethodCall(list.getFirst(), MAP_KEY_SET, List.of())));
+                default -> null;
+            };
+            case "containsValue" -> switch (paramCount) {
+                case 1 -> new VirtualMethod(list -> new InSet(list.getLast(), new MethodCall(list.getFirst(), MAP_VALUES, List.of())));
+                default -> null;
+            };
+            default -> null;
+        });
+    }
+
+    /**
+     * A no-argument method of {@link Map}, for rewriting a map test as a test on one of its views: {@code containsKey(x)}
+     * as {@code keySet().contains(x)} and {@code containsValue(x)} as {@code values().contains(x)}.
+     */
+    private static Method mapMethod(String name) {
+        try {
+            return Map.class.getMethod(name);
+        } catch (NoSuchMethodException e) {
+            // Map has always had keySet() and values(); this can only mean a broken JDK
+            throw new IllegalStateException("Map." + name + "() not found", e);
+        }
     }
 
 }
