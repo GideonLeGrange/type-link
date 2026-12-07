@@ -20,7 +20,7 @@ db.from(Invoice.class)
 
 - **Java 25** (`maven.compiler.source/target` 25, not `release`). It uses preview-free JDK 25 features: the ClassFile
   API, `_` unnamed variables, record patterns, and sealed hierarchies everywhere.
-- Maven multi-module, groupId `me.legrange.typelink`, version in root `pom.xml` (currently 1.5.2). Apache 2.0.
+- Maven multi-module, groupId `me.legrange.typelink`, version in root `pom.xml` (currently 2.0.0). Apache 2.0.
 
 | module | contents |
 |---|---|

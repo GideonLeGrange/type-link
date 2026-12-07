@@ -28,7 +28,7 @@ compile. There is no mapping file to keep in step, and no string to get wrong at
 <dependency>
     <groupId>me.legrange.typelink</groupId>
     <artifactId>type-link.core</artifactId>
-    <version>1.5.2</version>
+    <version>2.0.0</version>
 </dependency>
 ```
 
@@ -113,6 +113,48 @@ db.from(Invoice.class)
 Also `having()`, `distinct()`, `limit()`, `orderByDescending()`, left/right/full outer joins,
 `count()`, `min()`, `max()`, and arithmetic inside an aggregate.
 
+## Changing data
+
+Deletes, updates and inserts are written the same way, over a single table. They stay in the
+portable subset of SQL: no upsert, no `RETURNING`, no multi-table `UPDATE` or `DELETE`.
+
+```java
+db.from(Invoice.class).where(i -> i.paid()).delete();          // returns the row count
+
+db.from(Invoice.class)
+  .where(i -> i.clientId().equals(clientId))
+  .set(Invoice::status, "PAID")
+  .setExpr(Invoice::total, i -> i.total() * 2)
+  .update();                                                   // returns the row count
+
+db.insert(invoice);
+db.insertAll(invoices);                                        // one JDBC batch
+Invoice saved = db.insertGenerating(new Invoice(null, clientId, dueDate), Invoice::id);
+```
+
+A forgotten `where` does not compile. To change every row you must say so with `deleteAll()`,
+`setAll(...)` or `setAllExpr(...)`. `insertGenerating` leaves the named column out, reads the
+value the database made back through JDBC generated keys, and returns a new row with it filled
+in. Inserting needs a mapper that implements `TableMapper.disassemble`; `RECORD_MAPPER` and
+`BeanMapper` do.
+
+Outside a transaction every write runs in a transaction of its own. To group several:
+
+```java
+db.transaction(tx -> {
+    tx.from(Invoice.class).where(i -> i.id() == 7).set(Invoice::status, "PAID").update();
+    tx.insert(receipt);
+    return null;
+});
+```
+
+The work runs on one connection. It commits when the lambda returns and rolls back, rethrowing
+the same exception, when it throws. Use the `tx` you are handed: queries built from `db` borrow
+their own connections and are outside the transaction. A nested `tx.transaction(...)` joins the
+running one, and if it fails and you swallow the exception, the outer call rolls back and throws
+rather than committing. `db.transaction(Isolation.REPEATABLE_READ, tx -> ...)` picks an
+isolation level.
+
 Tested against **H2**, **MariaDB** and **PostgreSQL**.
 
 ## Catching mistakes at build time
@@ -127,7 +169,7 @@ The Maven plugin finds them at build time instead:
 <plugin>
     <groupId>me.legrange.typelink</groupId>
     <artifactId>type-link.plugins</artifactId>
-    <version>1.5.2</version>
+    <version>2.0.0</version>
     <executions>
         <execution><goals><goal>validate-queries</goal></goals></execution>
     </executions>
