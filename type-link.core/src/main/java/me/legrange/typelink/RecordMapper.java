@@ -6,6 +6,7 @@ import java.lang.reflect.*;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -96,6 +97,21 @@ final class RecordMapper<R extends Record> implements TableMapper<R> {
         } catch (SQLException e) {
             throw new UnpackException(e.getMessage(), e);
         }
+    }
+
+    @Override
+    public Map<String, Object> disassemble(R object) {
+        var values = new LinkedHashMap<String, Object>();
+        for (var component : object.getClass().getRecordComponents()) {
+            try {
+                var accessor = component.getAccessor();
+                accessor.setAccessible(true);
+                values.put(component.getName(), accessor.invoke(object));
+            } catch (IllegalAccessException | InvocationTargetException e) {
+                throw new UnpackException(e.getMessage(), e);
+            }
+        }
+        return values;
     }
 
     private Object makeRecord(RecordMap recordMap, Map<String, ?> values) throws UnpackException {

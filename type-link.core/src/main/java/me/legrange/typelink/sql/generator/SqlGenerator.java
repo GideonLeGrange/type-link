@@ -66,6 +66,19 @@ public final class SqlGenerator {
     }
 
     /**
+     * Generates an {@code INSERT} of one row: {@code INSERT INTO t (a, b) VALUES (?, ?)}. The column list is always
+     * written, so the statement does not depend on the table's column order.
+     */
+    public static SqlFragment generateInsert(SqlInsert insert, IdentifierQuoter quoter, Dialect dialect) {
+        var generator = new SqlGenerator(quoter, dialect);
+        var names = insert.assignments().stream().map(a -> quoter.quote(a.column().name())).collect(Collectors.joining(", "));
+        var values = insert.assignments().stream().map(a -> generator.column(a.value())).toList();
+        return text("INSERT INTO " + quoter.quote(insert.table().name()) + " (" + names + ") VALUES (")
+                .plus(join(values, ", "))
+                .plus(text(")"));
+    }
+
+    /**
      * Generates an {@code UPDATE}.
      *
      * <p>The column on the left of each {@code =} is written without the table name, because PostgreSQL refuses a

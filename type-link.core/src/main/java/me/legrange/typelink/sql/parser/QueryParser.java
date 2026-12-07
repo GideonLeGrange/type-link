@@ -107,6 +107,51 @@ public final class QueryParser {
         return new SqlUpdate(table(context, list), List.copyOf(assignments), where(context, list));
     }
 
+    /**
+     * Parse an object into an {@code INSERT}: every column of its table, in the mapper's order, with the object's
+     * own value for each. A column named in {@code generated} is left out, so the database makes its value.
+     *
+     * @param row       the object to insert; its class must be a table of the mapper
+     * @param mapper    the table mapper, which also has to be able to {@link TableMapper#disassemble read the object}
+     * @param generated the name of a column the database generates, or {@code null} for none
+     */
+    public static <O> SqlInsert parseInsert(O row, TableMapper<O> mapper, String generated) throws QueryParseException {
+        @SuppressWarnings("unchecked") var type = (Class<? extends O>) row.getClass();
+        if (!mapper.isTable(type)) {
+            throw new QueryParseException(format("%s is not mapped to a table", type.getSimpleName()));
+        }
+        var tableName = mapper.tableName(type);
+        var values = mapper.disassemble(row);
+        var assignments = new ArrayList<SqlAssignment>();
+        for (var name : mapper.columnNames(type)) {
+            if (!name.equals(generated)) {
+                assignments.add(new SqlAssignment(
+                        new SqlTableColumn(tableName, name, mapper.columnType(type, name)),
+                        new SqlConstant(values.get(name))));
+            }
+        }
+        if (assignments.isEmpty()) {
+            throw new QueryParseException(format("Nothing to insert: every column of %s is generated", tableName));
+        }
+        return new SqlInsert(new SqlTableRef(type, tableName), List.copyOf(assignments));
+    }
+
+    /**
+     * The column a method reference such as {@code Invoice::id} stands for, resolved the way the rest of a query would
+     * resolve it. Used to name the generated column of an insert.
+     *
+     * @throws QueryParseException if the reference is not a plain column of {@code type}
+     */
+    public static SqlTableColumn parseColumn(SelectFunction1<?, ?> function, Class<?> type, TableMapper<?> mapper)
+            throws QueryParseException {
+        var context = new Context(mapper, List.of(), List.of(type));
+        var column = column(context, LambdaValues.resolve(mapper, List.of(type), LambdaParser.parse(function)));
+        if (column instanceof SqlTableColumn found) {
+            return found;
+        }
+        throw new QueryParseException(format("Not a column of %s", type.getSimpleName()));
+    }
+
     private static SqlTableRef table(Context context, List<Link> list) {
         var tables = from(context, list).tables();
         if (tables.size() != 1) {

@@ -6,6 +6,7 @@ import me.legrange.typelink.sql.generator.Dialect;
 import me.legrange.typelink.sql.generator.IdentifierQuoter;
 import me.legrange.typelink.sql.generator.SqlGenerator;
 import me.legrange.typelink.sql.structure.SqlDelete;
+import me.legrange.typelink.sql.structure.SqlInsert;
 import me.legrange.typelink.sql.structure.SqlQuery;
 import me.legrange.typelink.sql.structure.SqlUpdate;
 
@@ -32,6 +33,7 @@ final class CapturingDatabase extends Database<Record> {
     private SqlQuery captured;
     private SqlDelete deleted;
     private SqlUpdate updated;
+    private List<SqlInsert> inserted;
 
     CapturingDatabase() {
         this(TableMapper.RECORD_MAPPER);
@@ -58,6 +60,29 @@ final class CapturingDatabase extends Database<Record> {
     protected int executeUpdate(SqlUpdate update) {
         this.updated = update;
         return 0;
+    }
+
+    @Override
+    protected int executeInsert(List<SqlInsert> inserts) {
+        this.inserted = inserts;
+        return inserts.size();
+    }
+
+    /** The {@code INSERT} generated for the first row of the insert most recently run against this database. */
+    String insertSql() {
+        return SqlGenerator.generateInsert(inserted().getFirst(), IdentifierQuoter.NONE, Dialect.DEFAULT).sql();
+    }
+
+    /** The bind parameters of the {@code INSERT} for row {@code index} of the most recent insert, in order. */
+    List<Object> insertParams(int index) {
+        return SqlGenerator.generateInsert(inserted().get(index), IdentifierQuoter.NONE, Dialect.DEFAULT).params();
+    }
+
+    private List<SqlInsert> inserted() {
+        if (inserted == null) {
+            throw new IllegalStateException("No insert was run against this database");
+        }
+        return inserted;
     }
 
     /** The {@code DELETE} generated for the delete most recently run against this database. */

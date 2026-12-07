@@ -1,15 +1,21 @@
 package me.legrange.typelink;
 
 import me.legrange.typelink.sql.structure.SqlDelete;
+import me.legrange.typelink.sql.structure.SqlInsert;
 import me.legrange.typelink.sql.structure.SqlQuery;
+import me.legrange.typelink.sql.structure.SqlTableColumn;
 import me.legrange.typelink.sql.structure.SqlUpdate;
 
 import java.sql.SQLException;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.Function;
 
 import static me.legrange.typelink.sql.parser.QueryParser.parseChain;
+import static me.legrange.typelink.sql.parser.QueryParser.parseColumn;
 import static me.legrange.typelink.sql.parser.QueryParser.parseDelete;
+import static me.legrange.typelink.sql.parser.QueryParser.parseInsert;
 import static me.legrange.typelink.sql.parser.QueryParser.parseUpdate;
 import static me.legrange.typelink.sql.unpack.Unpack.unpack;
 
@@ -68,6 +74,65 @@ public abstract class Database<O> {
         throw new UnsupportedOperationException("This database does not support transactions");
     }
 
+    /**
+     * Inserts one row, writing every column the mapper knows for its class, and returns the number of rows inserted
+     * (1). Use {@link #insertGenerating} when the database makes a column's value, such as an auto-increment key.
+     *
+     * <p>Outside a {@link #transaction} it runs in a transaction of its own, so it is committed whatever auto-commit
+     * state the connection arrives in.
+     *
+     * @throws UnsupportedOperationException if the mapper cannot read column values from objects
+     */
+    public final <T extends O> int insert(T row) {
+        return insertAll(List.of(row));
+    }
+
+    /**
+     * Inserts several rows in one batch and returns the number of rows inserted. They all go in one transaction, so
+     * either every row is inserted or none is. An empty collection inserts nothing and runs no SQL.
+     */
+    public final <T extends O> int insertAll(Collection<? extends T> rows) {
+        if (rows.isEmpty()) {
+            return 0;
+        }
+        try {
+            return executeInsert(rows.stream().map(row -> parseInsert((O) row, mapper, null)).toList());
+        } catch (SQLException e) {
+            throw new QueryException(e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Inserts one row without the column {@code generated}, lets the database make that column's value, and returns
+     * the row as it now is, with the generated value filled in.
+     *
+     * <pre>{@code
+     * var saved = db.insertGenerating(new Invoice(null, clientId, dueDate), Invoice::id);
+     * saved.id();   // the key the database chose
+     * }</pre>
+     *
+     * <p>The value comes back through JDBC's generated keys, which every supported database provides. The column's
+     * value in {@code row} is ignored, so it can be {@code null}. The row is not changed: a new object is made from
+     * it by the mapper.
+     *
+     * @param generated a method reference naming the generated column
+     */
+    public final <T extends O, K> T insertGenerating(T row, SelectFunction1<T, K> generated) {
+        @SuppressWarnings("unchecked") var type = (Class<? extends O>) row.getClass();
+        var column = parseColumn(generated, type, mapper);
+        try {
+            var key = executeInsertGenerating(parseInsert((O) row, mapper, column.name()), column);
+            var values = new LinkedHashMap<String, Object>();
+            // assemble() expects what a result set holds, in which an enum is its name
+            mapper.disassemble((O) row).forEach((name, value) -> values.put(name, value instanceof Enum<?> e ? e.name() : value));
+            values.put(column.name(), key);
+            @SuppressWarnings("unchecked") var saved = (T) mapper.assemble(type, values);
+            return saved;
+        } catch (SQLException e) {
+            throw new QueryException(e.getMessage(), e);
+        }
+    }
+
     /** Deletes the rows the chain's {@code WHERE} matches and returns how many there were. */
     final int delete(Link chain) {
         try {
@@ -109,6 +174,26 @@ public abstract class Database<O> {
     }
 
     protected abstract List<List<?>> query(SqlQuery query) throws SQLException;
+
+    /**
+     * Runs one {@code INSERT} per element; all have the same SQL text.
+     *
+     * @return the number of rows inserted
+     * @throws UnsupportedOperationException if this database does not talk to a real connection
+     */
+    protected int executeInsert(List<SqlInsert> inserts) throws SQLException {
+        throw new UnsupportedOperationException("This database does not support insert");
+    }
+
+    /**
+     * Runs an {@code INSERT} that leaves {@code generated} out, and returns the value the database made for it,
+     * as an instance of the column's Java type.
+     *
+     * @throws UnsupportedOperationException if this database does not talk to a real connection
+     */
+    protected Object executeInsertGenerating(SqlInsert insert, SqlTableColumn generated) throws SQLException {
+        throw new UnsupportedOperationException("This database does not support insert");
+    }
 
     /**
      * Runs a {@code DELETE}.

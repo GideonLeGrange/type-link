@@ -5,7 +5,9 @@ import me.legrange.typelink.sql.generator.IdentifierQuoter;
 import me.legrange.typelink.sql.generator.SqlFragment;
 import me.legrange.typelink.sql.structure.SqlColumn;
 import me.legrange.typelink.sql.structure.SqlDelete;
+import me.legrange.typelink.sql.structure.SqlInsert;
 import me.legrange.typelink.sql.structure.SqlQuery;
+import me.legrange.typelink.sql.structure.SqlTableColumn;
 import me.legrange.typelink.sql.structure.SqlUpdate;
 import me.legrange.typelink.sql.unpack.Readers;
 
@@ -13,7 +15,9 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -25,6 +29,8 @@ import java.util.function.Supplier;
 
 import static me.legrange.typelink.sql.generator.SqlGenerator.generate;
 import static me.legrange.typelink.sql.generator.SqlGenerator.generateDelete;
+import static me.legrange.typelink.sql.generator.SqlGenerator.generateInsert;
+import static me.legrange.typelink.sql.unpack.ResultSetFunctions.getDeclaredColumnReader;
 import static me.legrange.typelink.sql.generator.SqlGenerator.generateUpdate;
 
 public final class SqlDatabase<O> extends Database<O>{
@@ -215,16 +221,96 @@ public final class SqlDatabase<O> extends Database<O>{
      * auto-commit state the supplier's connections arrive in. Inside one it simply joins.
      */
     private int change(SqlFragment fragment) throws SQLException {
+        return write(db -> db.update(fragment));
+    }
+
+    @Override
+    protected int executeInsert(List<SqlInsert> inserts) throws SQLException {
+        var fragments = inserts.stream().map(insert -> generateInsert(insert, quoterOrThrow(), dialect)).toList();
+        return write(db -> db.insertBatch(fragments));
+    }
+
+    @Override
+    protected Object executeInsertGenerating(SqlInsert insert, SqlTableColumn generated) throws SQLException {
+        var fragment = generateInsert(insert, quoter(), dialect);
+        return write(db -> db.insertReadingKey(fragment, generated));
+    }
+
+    @FunctionalInterface
+    private interface Write<O, R> {
+        R run(SqlDatabase<O> db) throws SQLException;
+    }
+
+    /** Runs {@code work} in the running transaction, or in one of its own when there is none; see {@link #change}. */
+    private <R> R write(Write<O, R> work) throws SQLException {
         if (transaction != null) {
-            return update(fragment);
+            return work.run(this);
         }
         return transaction(tx -> {
             try {
-                return ((SqlDatabase<O>) tx).update(fragment);
+                //noinspection unchecked
+                return work.run((SqlDatabase<O>) tx);
             } catch (SQLException e) {
                 throw new QueryException(e.getMessage(), e);
             }
         });
+    }
+
+    private IdentifierQuoter quoterOrThrow() {
+        try {
+            return quoter();
+        } catch (SQLException e) {
+            throw new QueryException(e.getMessage(), e);
+        }
+    }
+
+    /** All the fragments are for the same statement, so it is prepared once and each row's values are batched. */
+    private int insertBatch(List<SqlFragment> fragments) throws SQLException {
+        try (var con = getConnection();
+             var stmt = con.prepareStatement(fragments.getFirst().sql())) {
+            for (var fragment : fragments) {
+                bind(stmt, fragment.params());
+                stmt.addBatch();
+            }
+            var inserted = 0;
+            for (var count : stmt.executeBatch()) {
+                // some drivers cannot say how many rows a batched statement changed, only that it succeeded
+                inserted += count == Statement.SUCCESS_NO_INFO ? 1 : count;
+            }
+            return inserted;
+        }
+    }
+
+    private Object insertReadingKey(SqlFragment fragment, SqlTableColumn generated) throws SQLException {
+        try (var con = getConnection();
+             var stmt = con.prepareStatement(fragment.sql(), Statement.RETURN_GENERATED_KEYS)) {
+            bind(stmt, fragment.params());
+            stmt.executeUpdate();
+            try (var keys = stmt.getGeneratedKeys()) {
+                if (!keys.next()) {
+                    throw new SQLException("The database returned no generated key for column " + generated.name());
+                }
+                return getDeclaredColumnReader(generated.type()).read(keys, keyIndex(keys, generated.name()));
+            }
+        }
+    }
+
+    /**
+     * Drivers disagree about what a generated-keys result holds: H2 and MariaDB give just the key (MariaDB labels it
+     * something of its own), PostgreSQL gives every column of the row. A single column is the key whatever it is
+     * called; with several, it is the one with the column's name.
+     */
+    private static int keyIndex(ResultSet keys, String column) throws SQLException {
+        var meta = keys.getMetaData();
+        if (meta.getColumnCount() == 1) {
+            return 1;
+        }
+        for (var i = 1; i <= meta.getColumnCount(); i++) {
+            if (meta.getColumnLabel(i).equalsIgnoreCase(column)) {
+                return i;
+            }
+        }
+        throw new SQLException("The generated keys have no column " + column);
     }
 
     private int update(SqlFragment fragment) throws SQLException {
