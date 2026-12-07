@@ -1,5 +1,6 @@
 package me.legrange.typelink;
 
+import me.legrange.typelink.sql.generator.Dialect;
 import me.legrange.typelink.sql.generator.IdentifierQuoter;
 import me.legrange.typelink.sql.generator.SqlFragment;
 import me.legrange.typelink.sql.structure.SqlColumn;
@@ -26,6 +27,7 @@ public final class SqlDatabase<O> extends Database<O>{
 
     private final Supplier<Connection> connectionSupplier;
     private final IdentifierMode identifierMode;
+    private final Dialect dialect;
     private volatile IdentifierQuoter quoter;
     /** Set for the database handed to a transaction's work: it is bound to the transaction's one connection. */
     private final TransactionState transaction;
@@ -49,14 +51,23 @@ public final class SqlDatabase<O> extends Database<O>{
      * @param identifierMode how table and column names are written into SQL; see {@link IdentifierMode}
      */
     public SqlDatabase(Supplier<Connection> connectionSupplier, TableMapper<O> mapper, IdentifierMode identifierMode) {
-        this(connectionSupplier, mapper, identifierMode, null, null);
+        this(connectionSupplier, mapper, identifierMode, Dialect.DEFAULT);
+    }
+
+    /**
+     * @param dialect the places where the generated SQL differs for this database; see {@link Dialect}
+     */
+    public SqlDatabase(Supplier<Connection> connectionSupplier, TableMapper<O> mapper, IdentifierMode identifierMode,
+                       Dialect dialect) {
+        this(connectionSupplier, mapper, identifierMode, dialect, null, null);
     }
 
     private SqlDatabase(Supplier<Connection> connectionSupplier, TableMapper<O> mapper, IdentifierMode identifierMode,
-                        IdentifierQuoter quoter, TransactionState transaction) {
+                        Dialect dialect, IdentifierQuoter quoter, TransactionState transaction) {
         super(mapper);
         this.connectionSupplier = connectionSupplier;
         this.identifierMode = identifierMode;
+        this.dialect = dialect;
         this.quoter = quoter;
         this.transaction = transaction;
     }
@@ -92,7 +103,7 @@ public final class SqlDatabase<O> extends Database<O>{
                 throw e;
             }
             var state = new TransactionState();
-            var tx = new SqlDatabase<>(() -> pinned(con, state), mapper(), identifierMode, resolved, state);
+            var tx = new SqlDatabase<>(() -> pinned(con, state), mapper(), identifierMode, dialect, resolved, state);
             try {
                 R result;
                 try {
@@ -182,7 +193,7 @@ public final class SqlDatabase<O> extends Database<O>{
     }
 
     public List<List<?>> query(SqlQuery query) throws SQLException {
-        return readFromSql(generate(query, quoter()), query.select().columns());
+        return readFromSql(generate(query, quoter(), dialect), query.select().columns());
     }
 
     private IdentifierQuoter quoter() throws SQLException {

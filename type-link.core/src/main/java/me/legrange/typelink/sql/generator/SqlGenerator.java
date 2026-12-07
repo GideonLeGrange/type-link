@@ -31,9 +31,11 @@ import static me.legrange.typelink.sql.generator.SqlFragment.text;
 public final class SqlGenerator {
 
     private final IdentifierQuoter quoter;
+    private final Dialect dialect;
 
-    private SqlGenerator(IdentifierQuoter quoter) {
+    private SqlGenerator(IdentifierQuoter quoter, Dialect dialect) {
         this.quoter = quoter;
+        this.dialect = dialect;
     }
 
     /** Generates SQL with identifiers exactly as the mapper reported them. */
@@ -43,7 +45,12 @@ public final class SqlGenerator {
 
     /** Generates SQL with every table and column name passed through the quoter. */
     public static SqlFragment generate(SqlQuery query, IdentifierQuoter quoter) {
-        return new SqlGenerator(quoter).generateQuery(query);
+        return generate(query, quoter, Dialect.DEFAULT);
+    }
+
+    /** Generates SQL with every name passed through the quoter and the database-specific parts taken from the dialect. */
+    public static SqlFragment generate(SqlQuery query, IdentifierQuoter quoter, Dialect dialect) {
+        return new SqlGenerator(quoter, dialect).generateQuery(query);
     }
 
     private SqlFragment generateQuery(SqlQuery query) {
@@ -204,7 +211,12 @@ public final class SqlGenerator {
         for (var j : sqlJoin.joins()) {
             result = result
                     .plus(text(switch (j) {
-                        case SqlFullOuterJoin _ -> " FULL OUTER";
+                        case SqlFullOuterJoin _ -> {
+                            if (!dialect.supportsFullOuterJoin()) {
+                                throw new SqlGenerateException("This database does not support FULL OUTER JOIN");
+                            }
+                            yield " FULL OUTER";
+                        }
                         case SqlInnerJoin _ -> " INNER";
                         case SqlLeftOuterJoin _ -> " LEFT OUTER";
                         case SqlRightOuterJoin _ -> " RIGHT OUTER";
@@ -351,7 +363,7 @@ public final class SqlGenerator {
      */
     private SqlFragment limit(SqlLimit limit) {
         return switch (limit) {
-            case SqlLimited limited -> text(format(" LIMIT %d OFFSET %d", limited.limit(), limited.offset()));
+            case SqlLimited limited -> text(dialect.limit(limited.limit(), limited.offset()));
             case SqlNotLimited _ -> text("");
         };
     }
