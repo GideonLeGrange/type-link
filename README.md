@@ -14,7 +14,8 @@ That is not a string, and it is not a DSL that imitates SQL with method names. I
 lambda, checked by the compiler. type-link reads the lambda's bytecode and generates the SQL:
 
 ```sql
-SELECT Invoice.* FROM Invoice JOIN Client ON Invoice.clientId = Client.id
+SELECT Invoice.id, Invoice.clientId, Invoice.dueDate, ..., Client.id, Client.name, ...
+  FROM Invoice INNER JOIN Client ON Invoice.clientId = Client.id
  WHERE Invoice.dueDate < ? AND Client.name = ? ORDER BY Invoice.dueDate
 ```
 
@@ -38,18 +39,28 @@ Requires **Java 25**.
 A `Database` needs two things: where connections come from, and how your classes map to tables.
 
 ```java
-Database<Bean> db = DatabaseBuilder.of(Bean.class)
-        .connection(dataSource::getConnection)
-        .mapper(new BeanMapper<>(Bean.class))
+Database<Record> db = DatabaseBuilder.of(Record.class)
+        .connection(() -> {
+            try {
+                return dataSource.getConnection();
+            } catch (SQLException e) {
+                throw new RuntimeException(e);
+            }
+        })
+        .mapper(TableMapper.RECORD_MAPPER)
         .build();
 ```
 
-Three mappers come with it:
+`connection()` takes a `java.util.function.Supplier<Connection>`, which cannot throw a checked
+exception, so `dataSource::getConnection` on its own does not compile. Each query takes a
+connection from the supplier and closes it when done, so hand it a pool.
+
+Mappers:
 
 | mapper | for |
 |---|---|
-| `RecordMapper` | Java records — the component names are the columns |
-| `BeanMapper` | JavaBeans — `getFoo()` is the `foo` column |
+| `TableMapper.RECORD_MAPPER` | Java records — the simple class name is the table, the component names are the columns |
+| `new BeanMapper<>(Base.class)` | JavaBeans — `getFoo()` is the `foo` column; needs a no-arg constructor and setters |
 | `TableMapper` | the interface, where neither fits |
 
 Implementing `TableMapper` yourself is the intended path for anything with its own idea of how
