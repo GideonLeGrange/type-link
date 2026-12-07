@@ -6,6 +6,8 @@ import me.legrange.typelink.sql.structure.SqlColumn;
 import me.legrange.typelink.sql.structure.SqlQuery;
 import me.legrange.typelink.sql.unpack.Readers;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -13,6 +15,9 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static me.legrange.typelink.sql.generator.SqlGenerator.generate;
@@ -22,6 +27,19 @@ public final class SqlDatabase<O> extends Database<O>{
     private final Supplier<Connection> connectionSupplier;
     private final IdentifierMode identifierMode;
     private volatile IdentifierQuoter quoter;
+    /** Set for the database handed to a transaction's work: it is bound to the transaction's one connection. */
+    private final TransactionState transaction;
+
+    /**
+     * What a running transaction knows about itself. {@code failure} holds the first failure of a nested
+     * {@link #transaction} call that the caller then caught and ignored. Such a transaction is doomed: the nested work
+     * may have done half of its job, so committing the rest would leave the data in a state no code path intended.
+     * The same rule exists in ObjDB's {@code SqlApi.inTransaction}.
+     */
+    private static final class TransactionState {
+        final AtomicBoolean open = new AtomicBoolean(true);
+        final AtomicReference<Throwable> failure = new AtomicReference<>();
+    }
 
     public SqlDatabase(Supplier<Connection> connectionSupplier, TableMapper<O> mapper) {
         this(connectionSupplier, mapper, IdentifierMode.AUTO);
@@ -31,9 +49,136 @@ public final class SqlDatabase<O> extends Database<O>{
      * @param identifierMode how table and column names are written into SQL; see {@link IdentifierMode}
      */
     public SqlDatabase(Supplier<Connection> connectionSupplier, TableMapper<O> mapper, IdentifierMode identifierMode) {
+        this(connectionSupplier, mapper, identifierMode, null, null);
+    }
+
+    private SqlDatabase(Supplier<Connection> connectionSupplier, TableMapper<O> mapper, IdentifierMode identifierMode,
+                        IdentifierQuoter quoter, TransactionState transaction) {
         super(mapper);
         this.connectionSupplier = connectionSupplier;
         this.identifierMode = identifierMode;
+        this.quoter = quoter;
+        this.transaction = transaction;
+    }
+
+    @Override
+    public <R> R transaction(Isolation isolation, Function<? super Database<O>, ? extends R> work) {
+        if (transaction != null) {
+            try {
+                return work.apply(this);
+            } catch (Throwable t) {
+                // Only the first failure is kept: it is the cause, whatever a later one adds.
+                transaction.failure.compareAndSet(null, t);
+                throw t;
+            }
+        }
+        Connection con;
+        boolean autoCommit;
+        int level;
+        try {
+            // The quoter is resolved before the transaction opens, on its own short-lived connection, so that
+            // asking the driver for metadata is not part of what the caller's work does.
+            var resolved = quoter();
+            con = getConnection();
+            try {
+                autoCommit = con.getAutoCommit();
+                level = con.getTransactionIsolation();
+                con.setAutoCommit(false);
+                if (isolation != Isolation.DEFAULT) {
+                    con.setTransactionIsolation(isolation.jdbcLevel());
+                }
+            } catch (SQLException e) {
+                closeQuietly(con);
+                throw e;
+            }
+            var state = new TransactionState();
+            var tx = new SqlDatabase<>(() -> pinned(con, state), mapper(), identifierMode, resolved, state);
+            try {
+                R result;
+                try {
+                    result = work.apply(tx);
+                } catch (Throwable t) {
+                    state.open.set(false);
+                    try {
+                        con.rollback();
+                    } catch (SQLException rollbackFailure) {
+                        t.addSuppressed(rollbackFailure);
+                    }
+                    throw t;
+                }
+                state.open.set(false);
+                var hidden = state.failure.get();
+                if (hidden != null) {
+                    var doomed = new QueryException("Transaction rolled back: a nested transaction failed and its "
+                            + "failure was not propagated to the outer transaction", hidden);
+                    try {
+                        con.rollback();
+                    } catch (SQLException rollbackFailure) {
+                        doomed.addSuppressed(rollbackFailure);
+                    }
+                    throw doomed;
+                }
+                try {
+                    con.commit();
+                } catch (SQLException e) {
+                    try {
+                        con.rollback();
+                    } catch (SQLException rollbackFailure) {
+                        e.addSuppressed(rollbackFailure);
+                    }
+                    throw e;
+                }
+                return result;
+            } finally {
+                state.open.set(false);
+                // The connection may belong to a pool, so leave it as it was found.
+                try {
+                    con.setAutoCommit(autoCommit);
+                    con.setTransactionIsolation(level);
+                } catch (SQLException ignored) {
+                    // Nothing useful to do: the connection is being given back either way.
+                }
+                closeQuietly(con);
+            }
+        } catch (SQLException e) {
+            throw new QueryException(e.getMessage(), e);
+        }
+    }
+
+    private static void closeQuietly(Connection con) {
+        try {
+            con.close();
+        } catch (SQLException ignored) {
+            // Nothing useful to do.
+        }
+    }
+
+    /**
+     * The transaction's connection as the library's own queries see it. {@code close()} does nothing, because every
+     * query closes the connection it borrowed (try-with-resources) and the transaction must outlive each one. Once
+     * the transaction has ended every call is refused, so a query that escaped the callback cannot reach a
+     * connection that is no longer ours.
+     */
+    private static Connection pinned(Connection con, TransactionState state) {
+        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[]{Connection.class},
+                (_, method, args) -> {
+                    if (!state.open.get()) {
+                        throw new IllegalStateException("The transaction has ended; this database can no longer be used");
+                    }
+                    var hidden = state.failure.get();
+                    if (hidden != null) {
+                        throw new QueryException("This transaction already failed in a nested transaction and cannot "
+                                + "be used further", hidden);
+                    }
+                    if (method.getName().equals("close")) {
+                        return null;
+                    }
+                    try {
+                        return method.invoke(con, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
     }
 
     public List<List<?>> query(SqlQuery query) throws SQLException {

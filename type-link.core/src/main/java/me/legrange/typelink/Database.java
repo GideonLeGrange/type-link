@@ -4,6 +4,7 @@ import me.legrange.typelink.sql.structure.SqlQuery;
 
 import java.sql.SQLException;
 import java.util.List;
+import java.util.function.Function;
 
 import static me.legrange.typelink.sql.parser.QueryParser.parseChain;
 import static me.legrange.typelink.sql.unpack.Unpack.unpack;
@@ -30,6 +31,37 @@ public abstract class Database<O> {
 
     public final <T1 extends O, T2 extends O, T3 extends O, T4 extends O> From4<T1, T2, T3, T4> from(Class<T1> type1, Class<T2> type2, Class<T3> type3, Class<T4> type4) {
         return new FromLink4<>(this, type1, type2, type3, type4);
+    }
+
+    /**
+     * Runs {@code work} on a single connection inside one transaction at the connection's default isolation level.
+     * See {@link #transaction(Isolation, Function)}.
+     */
+    public final <R> R transaction(Function<? super Database<O>, ? extends R> work) {
+        return transaction(Isolation.DEFAULT, work);
+    }
+
+    /**
+     * Runs {@code work} on a single connection inside one transaction. The database handed to {@code work} is the
+     * only one that takes part: queries built from this database object, not from the one handed to {@code work},
+     * still borrow their own connections and are outside the transaction.
+     *
+     * <p>The transaction commits when {@code work} returns and rolls back when it throws; the exception is
+     * rethrown unchanged. Calling {@code transaction} on the database handed to {@code work} joins the running
+     * transaction instead of starting another, and the {@code isolation} argument of such a joined call is ignored.
+     * If a joined call fails and the caller catches the exception instead of letting it propagate, the transaction is
+     * doomed: further queries throw {@link QueryException} with the original failure as the cause, and when the
+     * outermost {@code work} returns the transaction is rolled back and a {@link QueryException} is thrown instead
+     * of committing.
+     *
+     * <p>The handed-out database stops working once the transaction ends and then throws
+     * {@link IllegalStateException}, so a query that escaped the callback fails loudly instead of using a connection
+     * that has already gone back to the pool.
+     *
+     * @throws UnsupportedOperationException if this database does not talk to a real connection
+     */
+    public <R> R transaction(Isolation isolation, Function<? super Database<O>, ? extends R> work) {
+        throw new UnsupportedOperationException("This database does not support transactions");
     }
 
     final <T> List<T> list(SelectionLink link) {
