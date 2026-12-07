@@ -141,4 +141,20 @@ public interface TableMapper<O> {
      */
     Object assemble(Class<? extends O> type, Map<String, Object> values);
 
+    /**
+     * Reads the column values out of an object: the inverse of {@link #assemble}, used to insert it.
+     *
+     * <p>The map has an entry for every name {@link #columnNames} gives for the object's class, in that order, and
+     * the values are the object's own: an enum is an enum here, not yet its name. The default throws, so a mapper
+     * written before inserts existed keeps compiling and fails with a clear message only if someone inserts through it.
+     *
+     * @param object an instance of a class this mapper maps to a table
+     * @return the column name to value of every column, in column order
+     * @throws UnsupportedOperationException if this mapper cannot read values from objects
+     */
+    default Map<String, Object> disassemble(O object) {
+        throw new UnsupportedOperationException(
+                getClass().getSimpleName() + " cannot read column values from an object, so it cannot be used to insert");
+    }
+
 }

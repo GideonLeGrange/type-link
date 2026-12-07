@@ -67,6 +67,99 @@ public final class QueryParser {
         return parse(chain, list -> enclosing.nest(enclosing.args(), types(list)));
     }
 
+    /**
+     * Parse a chain of query parts into a {@code DELETE}: the one table and the {@code WHERE}. The chain has no
+     * select, join, grouping, order or limit to look at, and the arity-1 interfaces only let a {@code where},
+     * {@code and} or {@code or} reach this far.
+     */
+    public static SqlDelete parseDelete(Link chain, TableMapper<?> mapper) throws QueryParseException {
+        var list = toList(chain);
+        var context = new Context(mapper, List.of(), types(list));
+        return new SqlDelete(table(context, list), where(context, list));
+    }
+
+    /**
+     * Parse a chain of query parts into an {@code UPDATE}: the one table, the assignments in the order they were
+     * written, and the {@code WHERE}.
+     *
+     * <p>Each assignment's column is resolved like a projection and must come out as a plain column of the table: it
+     * is the left-hand side of {@code =}, so a method reference that is not a column, or a lambda that computes
+     * something, is refused. A column assigned twice is refused as well, since databases disagree about what that
+     * means and none of them is likely what was meant.
+     */
+    public static SqlUpdate parseUpdate(Link chain, TableMapper<?> mapper) throws QueryParseException {
+        var list = toList(chain);
+        var context = new Context(mapper, List.of(), types(list));
+        var assignments = new ArrayList<SqlAssignment>();
+        for (var link : list) {
+            if (link instanceof SetLink set) {
+                var column = column(context, link.lambda());
+                if (!(column instanceof SqlTableColumn target)) {
+                    throw new QueryParseException("Only a column of the table can be assigned to. BUG!");
+                }
+                if (assignments.stream().anyMatch(a -> a.column().name().equals(target.name()))) {
+                    throw new QueryParseException(format("Column %s is assigned more than once", target.name()));
+                }
+                var value = set.valueLambda() == null ? new SqlConstant(set.value()) : column(context, set.valueLambda());
+                assignments.add(new SqlAssignment(target, value));
+            }
+        }
+        return new SqlUpdate(table(context, list), List.copyOf(assignments), where(context, list));
+    }
+
+    /**
+     * Parse an object into an {@code INSERT}: every column of its table, in the mapper's order, with the object's
+     * own value for each. A column named in {@code generated} is left out, so the database makes its value.
+     *
+     * @param row       the object to insert; its class must be a table of the mapper
+     * @param mapper    the table mapper, which also has to be able to {@link TableMapper#disassemble read the object}
+     * @param generated the name of a column the database generates, or {@code null} for none
+     */
+    public static <O> SqlInsert parseInsert(O row, TableMapper<O> mapper, String generated) throws QueryParseException {
+        @SuppressWarnings("unchecked") var type = (Class<? extends O>) row.getClass();
+        if (!mapper.isTable(type)) {
+            throw new QueryParseException(format("%s is not mapped to a table", type.getSimpleName()));
+        }
+        var tableName = mapper.tableName(type);
+        var values = mapper.disassemble(row);
+        var assignments = new ArrayList<SqlAssignment>();
+        for (var name : mapper.columnNames(type)) {
+            if (!name.equals(generated)) {
+                assignments.add(new SqlAssignment(
+                        new SqlTableColumn(tableName, name, mapper.columnType(type, name)),
+                        new SqlConstant(values.get(name))));
+            }
+        }
+        if (assignments.isEmpty()) {
+            throw new QueryParseException(format("Nothing to insert: every column of %s is generated", tableName));
+        }
+        return new SqlInsert(new SqlTableRef(type, tableName), List.copyOf(assignments));
+    }
+
+    /**
+     * The column a method reference such as {@code Invoice::id} stands for, resolved the way the rest of a query would
+     * resolve it. Used to name the generated column of an insert.
+     *
+     * @throws QueryParseException if the reference is not a plain column of {@code type}
+     */
+    public static SqlTableColumn parseColumn(SelectFunction1<?, ?> function, Class<?> type, TableMapper<?> mapper)
+            throws QueryParseException {
+        var context = new Context(mapper, List.of(), List.of(type));
+        var column = column(context, LambdaValues.resolve(mapper, List.of(type), LambdaParser.parse(function)));
+        if (column instanceof SqlTableColumn found) {
+            return found;
+        }
+        throw new QueryParseException(format("Not a column of %s", type.getSimpleName()));
+    }
+
+    private static SqlTableRef table(Context context, List<Link> list) {
+        var tables = from(context, list).tables();
+        if (tables.size() != 1) {
+            throw new QueryParseException("Only a single table can be changed. BUG!");
+        }
+        return tables.getFirst();
+    }
+
     private static SqlQuery parse(Link chain, Function<List<Link>, Context> scope)
             throws QueryParseException {
         var list = toList(chain);

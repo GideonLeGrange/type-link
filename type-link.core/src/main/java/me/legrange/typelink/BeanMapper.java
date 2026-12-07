@@ -114,6 +114,22 @@ public final class BeanMapper<B> implements TableMapper<B> {
         }
     }
 
+    @Override
+    public Map<String, Object> disassemble(B object) {
+        try {
+            @SuppressWarnings("unchecked") var type = (Class<? extends B>) object.getClass();
+            var values = new LinkedHashMap<String, Object>();
+            var properties = getTypeMap(type).properties();
+            // the same order columnNames reports
+            for (var name : columnNames(type)) {
+                values.put(name, properties.get(name).getter().invoke(object));
+            }
+            return values;
+        } catch (SQLException | IllegalAccessException | InvocationTargetException e) {
+            throw new UnpackException(e.getMessage(), e);
+        }
+    }
+
     private Object makeBean(BeanMap beanMap, Map<String, ?> values) throws UnpackException {
         try {
             // Create instance using no-arg constructor

@@ -31,9 +31,11 @@ import static me.legrange.typelink.sql.generator.SqlFragment.text;
 public final class SqlGenerator {
 
     private final IdentifierQuoter quoter;
+    private final Dialect dialect;
 
-    private SqlGenerator(IdentifierQuoter quoter) {
+    private SqlGenerator(IdentifierQuoter quoter, Dialect dialect) {
         this.quoter = quoter;
+        this.dialect = dialect;
     }
 
     /** Generates SQL with identifiers exactly as the mapper reported them. */
@@ -43,7 +45,55 @@ public final class SqlGenerator {
 
     /** Generates SQL with every table and column name passed through the quoter. */
     public static SqlFragment generate(SqlQuery query, IdentifierQuoter quoter) {
-        return new SqlGenerator(quoter).generateQuery(query);
+        return generate(query, quoter, Dialect.DEFAULT);
+    }
+
+    /** Generates SQL with every name passed through the quoter and the database-specific parts taken from the dialect. */
+    public static SqlFragment generate(SqlQuery query, IdentifierQuoter quoter, Dialect dialect) {
+        return new SqlGenerator(quoter, dialect).generateQuery(query);
+    }
+
+    /**
+     * Generates a {@code DELETE}.
+     *
+     * <p>Columns in the {@code WHERE} stay qualified with the table name ({@code DELETE FROM Invoice WHERE
+     * Invoice.paid = ?}), which H2, MariaDB and PostgreSQL all accept, and which keeps a correlated sub-query's
+     * reference to the row being deleted working.
+     */
+    public static SqlFragment generateDelete(SqlDelete delete, IdentifierQuoter quoter, Dialect dialect) {
+        var generator = new SqlGenerator(quoter, dialect);
+        return text("DELETE FROM " + quoter.quote(delete.table().name())).plus(generator.where(delete.where()));
+    }
+
+    /**
+     * Generates an {@code INSERT} of one row: {@code INSERT INTO t (a, b) VALUES (?, ?)}. The column list is always
+     * written, so the statement does not depend on the table's column order.
+     */
+    public static SqlFragment generateInsert(SqlInsert insert, IdentifierQuoter quoter, Dialect dialect) {
+        var generator = new SqlGenerator(quoter, dialect);
+        var names = insert.assignments().stream().map(a -> quoter.quote(a.column().name())).collect(Collectors.joining(", "));
+        var values = insert.assignments().stream().map(a -> generator.column(a.value())).toList();
+        return text("INSERT INTO " + quoter.quote(insert.table().name()) + " (" + names + ") VALUES (")
+                .plus(join(values, ", "))
+                .plus(text(")"));
+    }
+
+    /**
+     * Generates an {@code UPDATE}.
+     *
+     * <p>The column on the left of each {@code =} is written without the table name, because PostgreSQL refuses a
+     * qualified one there and the others accept it either way. Everything on the right, and in the {@code WHERE},
+     * stays qualified, so {@code SET total = Invoice.total * ?} reads the row's old value on every database. The
+     * bound values of the {@code SET} come before those of the {@code WHERE}, as they appear in the text.
+     */
+    public static SqlFragment generateUpdate(SqlUpdate update, IdentifierQuoter quoter, Dialect dialect) {
+        var generator = new SqlGenerator(quoter, dialect);
+        var assignments = update.assignments().stream()
+                .map(a -> text(quoter.quote(a.column().name()) + " = ").plus(generator.column(a.value())))
+                .toList();
+        return text("UPDATE " + quoter.quote(update.table().name()) + " SET ")
+                .plus(join(assignments, ", "))
+                .plus(generator.where(update.where()));
     }
 
     private SqlFragment generateQuery(SqlQuery query) {
@@ -204,7 +254,12 @@ public final class SqlGenerator {
         for (var j : sqlJoin.joins()) {
             result = result
                     .plus(text(switch (j) {
-                        case SqlFullOuterJoin _ -> " FULL OUTER";
+                        case SqlFullOuterJoin _ -> {
+                            if (!dialect.supportsFullOuterJoin()) {
+                                throw new SqlGenerateException("This database does not support FULL OUTER JOIN");
+                            }
+                            yield " FULL OUTER";
+                        }
                         case SqlInnerJoin _ -> " INNER";
                         case SqlLeftOuterJoin _ -> " LEFT OUTER";
                         case SqlRightOuterJoin _ -> " RIGHT OUTER";
@@ -351,7 +406,7 @@ public final class SqlGenerator {
      */
     private SqlFragment limit(SqlLimit limit) {
         return switch (limit) {
-            case SqlLimited limited -> text(format(" LIMIT %d OFFSET %d", limited.limit(), limited.offset()));
+            case SqlLimited limited -> text(dialect.limit(limited.limit(), limited.offset()));
             case SqlNotLimited _ -> text("");
         };
     }

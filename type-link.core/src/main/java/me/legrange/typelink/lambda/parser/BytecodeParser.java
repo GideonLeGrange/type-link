@@ -301,9 +301,31 @@ public final class BytecodeParser {
 
     private void store(StoreInstruction si) throws DecoderException {
         switch (si.opcode()) {
-            case ASTORE_1, ISTORE_1, ISTORE_2 -> heap.put(variables.get(si.slot()), pop());
+            case ASTORE_1, ISTORE_1, ISTORE_2 -> {
+                var value = pop();
+                heap.put(local(si.slot(), value), value);
+            }
             default -> throw unsupported(si.opcode());
         }
+    }
+
+    /**
+     * The entry for a local variable declared inside the lambda body, made on its first store if there is none.
+     *
+     * <p>A parameter is seeded from the method descriptor, but a local has no such source: its entry comes only from
+     * the {@link LocalVariable} elements of the {@code LocalVariableTable}, which exists only when the class was
+     * compiled with {@code -g:vars}. Without it the store went to a {@code null} key and the later load pushed
+     * {@code null}, which failed far from the cause (see the {@code no-debug-info} build profile). The value's own type
+     * stands in for the declared type the table would have given.
+     */
+    private Reference local(int slot, Value value) {
+        var existing = variables.get(slot);
+        if (existing != null) {
+            return existing;
+        }
+        var reference = new Reference(slot, value.type());
+        variables.put(slot, reference);
+        return reference;
     }
 
     private ByteCodeModel retrn(ReturnInstruction ri) throws DecoderException {

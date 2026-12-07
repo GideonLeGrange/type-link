@@ -6,7 +6,7 @@ import java.io.Serializable;
 import java.util.List;
 
 @SuppressWarnings("unchecked")
-abstract sealed class Link1<T1> extends Link permits AndLink1, DistinctLink1, FromLink1, GroupByLink1, HavingLink1, LimitLink1, OrderByLink1, OrLink1, ThenOrderByLink1, WhereLink1 {
+abstract sealed class Link1<T1> extends Link permits AndLink1, DistinctLink1, FromLink1, GroupByLink1, HavingLink1, LimitLink1, OrderByLink1, OrLink1, SetLink1, ThenOrderByLink1, WhereLink1 {
 
     protected Link1(Link left, Serializable serializable) {
         super(left, serializable);
@@ -80,6 +80,30 @@ abstract sealed class Link1<T1> extends Link permits AndLink1, DistinctLink1, Fr
         return new ThenOrderByLink1<>(this, function, true);
     }
 
+
+    public int delete() {
+        return database().delete(this);
+    }
+
+    public int deleteAll() {
+        return delete();
+    }
+
+    public <V> Update1<T1> set(SelectFunction1<T1, V> column, V value) {
+        return SetLink1.assigning(this, column, value);
+    }
+
+    public <V> Update1<T1> setExpr(SelectFunction1<T1, V> column, SelectFunction1<T1, V> value) {
+        return SetLink1.computing(this, column, value);
+    }
+
+    public <V> Update1<T1> setAll(SelectFunction1<T1, V> column, V value) {
+        return set(column, value);
+    }
+
+    public <V> Update1<T1> setAllExpr(SelectFunction1<T1, V> column, SelectFunction1<T1, V> value) {
+        return setExpr(column, value);
+    }
 
     public List<T1> list() {
         return list(new Select1<>(Selector.Type.LIST_ROW, t -> t));
