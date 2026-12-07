@@ -1,64 +1,60 @@
 package database.rec;
 
+import database.testing.DatabaseTest;
+import database.testing.TestDatabase;
 import me.legrange.typelink.Database;
 import me.legrange.typelink.Isolation;
 import me.legrange.typelink.QueryException;
 import me.legrange.typelink.SqlDatabase;
 import me.legrange.typelink.TableMapper;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.TestTemplate;
 
 import java.lang.reflect.Proxy;
-import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static database.testing.WriteSupport.execute;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The transaction API of the v2 branch, exercised against H2 only. The library cannot write, so what is observable
- * is which connection a query uses and what the library does to that connection: the connection supplier here hands
- * out recording proxies, and the tests assert on the calls they saw.
+ * The transaction API, on every database the suite runs on. The library cannot do much that is visible inside a
+ * transaction by itself, so what is observable is which connection a query uses and what the library does to that
+ * connection: the connection supplier here hands out recording proxies over pooled connections, and the tests assert
+ * on the calls they saw.
  */
 @SuppressWarnings("NewClassNamingConvention")
-public final class Test_7100_Transactions {
-
-    private static final String URL = "jdbc:h2:mem:transactions;DB_CLOSE_DELAY=-1";
+public final class Test_7100_Transactions extends DatabaseTest {
 
     public record Item(Integer id, String name) {
     }
 
-    private static Connection keepAlive;
     private static final List<String> calls = new ArrayList<>();
     private static final AtomicInteger borrowed = new AtomicInteger();
-    private static SqlDatabase<Record> db;
 
-    @BeforeAll
-    static void setUp() throws SQLException {
-        keepAlive = DriverManager.getConnection(URL);
-        try (var statement = keepAlive.createStatement()) {
-            statement.execute("CREATE TABLE Item (id INT, name VARCHAR(50))");
-            statement.execute("INSERT INTO Item (id, name) VALUES (1, 'one'), (2, 'two')");
-        }
-        db = new SqlDatabase<>(Test_7100_Transactions::recording, TableMapper.RECORD_MAPPER);
+    @BeforeEach
+    void rebuild(TestDatabase testDb) {
+        execute(testDb,
+                "DROP TABLE IF EXISTS Item",
+                "CREATE TABLE Item (id INT, name VARCHAR(50))",
+                "INSERT INTO Item (id, name) VALUES (1, 'one'), (2, 'two')");
+        reset();
     }
 
-    @AfterAll
-    static void tearDown() throws SQLException {
-        keepAlive.close();
+    /** A database over {@code testDb} whose connections are recorded. */
+    private static SqlDatabase<Record> recorded(TestDatabase testDb) {
+        return new SqlDatabase<>(() -> recording(testDb), TableMapper.RECORD_MAPPER);
     }
 
-    /** A real connection wrapped so the calls that matter are noted, in order. */
-    private static Connection recording() {
+    /** A pooled connection wrapped so the calls that matter are noted, in order. */
+    private static java.sql.Connection recording(TestDatabase testDb) {
         borrowed.incrementAndGet();
         try {
-            var real = DriverManager.getConnection(URL);
-            return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[]{Connection.class},
+            var real = testDb.getConnection();
+            return (java.sql.Connection) Proxy.newProxyInstance(java.sql.Connection.class.getClassLoader(), new Class<?>[]{java.sql.Connection.class},
                     (_, method, args) -> {
                         switch (method.getName()) {
                             case "commit", "rollback", "close" -> calls.add(method.getName());
@@ -82,8 +78,9 @@ public final class Test_7100_Transactions {
         borrowed.set(0);
     }
 
-    @Test
-    public void withoutATransactionEveryQueryBorrowsItsOwnConnection() {
+    @TestTemplate
+    public void withoutATransactionEveryQueryBorrowsItsOwnConnection(TestDatabase testDb) {
+        var db = recorded(testDb);
         reset();
         db.from(Item.class).list();
         db.from(Item.class).list();
@@ -91,8 +88,9 @@ public final class Test_7100_Transactions {
         assertThat(borrowed.get()).isGreaterThanOrEqualTo(3);
     }
 
-    @Test
-    public void allQueriesInATransactionShareOneConnection() {
+    @TestTemplate
+    public void allQueriesInATransactionShareOneConnection(TestDatabase testDb) {
+        var db = recorded(testDb);
         db.from(Item.class).list(); // resolves the identifier quoter, which borrows once
         reset();
         var total = db.transaction(tx -> {
@@ -104,16 +102,18 @@ public final class Test_7100_Transactions {
         assertThat(borrowed.get()).isEqualTo(1);
     }
 
-    @Test
-    public void aTransactionCommitsOnReturnAndRestoresTheConnection() {
+    @TestTemplate
+    public void aTransactionCommitsOnReturnAndRestoresTheConnection(TestDatabase testDb) {
+        var db = recorded(testDb);
         db.from(Item.class).list();
         reset();
         db.transaction(tx -> tx.from(Item.class).list());
         assertThat(calls).containsExactly("autoCommit=false", "commit", "autoCommit=true", "close");
     }
 
-    @Test
-    public void aTransactionRollsBackAndRethrowsTheSameException() {
+    @TestTemplate
+    public void aTransactionRollsBackAndRethrowsTheSameException(TestDatabase testDb) {
+        var db = recorded(testDb);
         db.from(Item.class).list();
         reset();
         var boom = new IllegalArgumentException("boom");
@@ -124,8 +124,9 @@ public final class Test_7100_Transactions {
         assertThat(calls).containsExactly("autoCommit=false", "rollback", "autoCommit=true", "close");
     }
 
-    @Test
-    public void aNestedTransactionJoinsTheRunningOne() {
+    @TestTemplate
+    public void aNestedTransactionJoinsTheRunningOne(TestDatabase testDb) {
+        var db = recorded(testDb);
         db.from(Item.class).list();
         reset();
         db.transaction(tx -> tx.transaction(inner -> {
@@ -136,8 +137,9 @@ public final class Test_7100_Transactions {
         assertThat(calls).containsOnlyOnce("commit");
     }
 
-    @Test
-    public void aDatabaseThatEscapesTheTransactionRefusesToRun() {
+    @TestTemplate
+    public void aDatabaseThatEscapesTheTransactionRefusesToRun(TestDatabase testDb) {
+        var db = recorded(testDb);
         db.from(Item.class).list();
         Database<Record> escaped = db.transaction(tx -> tx);
         assertThatThrownBy(() -> escaped.from(Item.class).list())
@@ -145,25 +147,23 @@ public final class Test_7100_Transactions {
                 .hasMessageContaining("transaction has ended");
     }
 
-    @Test
-    public void aRepeatableReadTransactionDoesNotSeeRowsCommittedMeanwhile() throws SQLException {
-        var before = db.transaction(Isolation.REPEATABLE_READ, tx -> {
+    @TestTemplate
+    public void aRepeatableReadTransactionDoesNotSeeRowsCommittedMeanwhile(TestDatabase testDb) {
+        var db = recorded(testDb);
+        var seen = db.transaction(Isolation.REPEATABLE_READ, tx -> {
             var first = tx.from(Item.class).list().size();
-            try (var other = DriverManager.getConnection(URL); var st = other.createStatement()) {
-                st.execute("INSERT INTO Item (id, name) VALUES (99, 'late')");
-            } catch (SQLException e) {
-                throw new QueryException(e.getMessage(), e);
-            }
+            // another connection commits a new row while this transaction is open
+            execute(testDb, "INSERT INTO Item (id, name) VALUES (99, 'late')");
             return first + ":" + tx.from(Item.class).list().size();
         });
-        try (var st = keepAlive.createStatement()) {
-            st.execute("DELETE FROM Item WHERE id = 99");
-        }
-        assertThat(before).isEqualTo("2:2");
+        assertThat(seen).isEqualTo("2:2");
+        // and once the transaction is over, the row is there
+        assertThat(db.from(Item.class).list()).hasSize(3);
     }
 
-    @Test
-    public void aSwallowedNestedFailureRollsTheTransactionBackInsteadOfCommitting() {
+    @TestTemplate
+    public void aSwallowedNestedFailureRollsTheTransactionBackInsteadOfCommitting(TestDatabase testDb) {
+        var db = recorded(testDb);
         db.from(Item.class).list();
         reset();
         var cause = new IllegalArgumentException("nested boom");
@@ -182,8 +182,9 @@ public final class Test_7100_Transactions {
         assertThat(calls).containsExactly("autoCommit=false", "rollback", "autoCommit=true", "close");
     }
 
-    @Test
-    public void queriesAfterASwallowedNestedFailureAreRefused() {
+    @TestTemplate
+    public void queriesAfterASwallowedNestedFailureAreRefused(TestDatabase testDb) {
+        var db = recorded(testDb);
         db.from(Item.class).list();
         var cause = new IllegalArgumentException("nested boom");
         var refused = new ArrayList<Throwable>();
@@ -208,8 +209,9 @@ public final class Test_7100_Transactions {
         });
     }
 
-    @Test
-    public void aNestedFailureThatPropagatesIsRethrownUnchanged() {
+    @TestTemplate
+    public void aNestedFailureThatPropagatesIsRethrownUnchanged(TestDatabase testDb) {
+        var db = recorded(testDb);
         db.from(Item.class).list();
         reset();
         var cause = new IllegalArgumentException("nested boom");
