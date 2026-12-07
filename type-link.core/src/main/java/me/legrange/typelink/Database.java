@@ -8,7 +8,6 @@ import me.legrange.typelink.sql.structure.SqlUpdate;
 
 import java.sql.SQLException;
 import java.util.Collection;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.Function;
 
@@ -104,30 +103,27 @@ public abstract class Database<O> {
 
     /**
      * Inserts one row without the column {@code generated}, lets the database make that column's value, and returns
-     * the row as it now is, with the generated value filled in.
+     * that value.
      *
      * <pre>{@code
-     * var saved = db.insertWithKey(new Invoice(null, clientId, dueDate), Invoice::id);
-     * saved.id();   // the key the database chose
+     * long id = db.insertWithKey(new Invoice(null, clientId, dueDate), Invoice::id);
      * }</pre>
      *
-     * <p>The value comes back through JDBC's generated keys, which every supported database provides. The column's
-     * value in {@code row} is ignored, so it can be {@code null}. The row is not changed: a new object is made from
-     * it by the mapper.
+     * <p>The value comes back through JDBC's generated keys, which every supported database provides, and is exactly
+     * what the database made: nothing else the database may have changed on the way in (a default, a trigger) is read
+     * back. The column's value in {@code row} is ignored, so it can be {@code null}, and the row is not changed. A
+     * caller that wants the saved row builds it from the key, which keeps this method from depending on
+     * {@link TableMapper#assemble}.
      *
      * @param generated a method reference naming the generated column
+     * @return the value of that column for the new row, as an instance of the column's Java type
      */
-    public final <T extends O, K> T insertWithKey(T row, SelectFunction1<T, K> generated) {
+    public final <T extends O, K> K insertWithKey(T row, SelectFunction1<T, K> generated) {
         @SuppressWarnings("unchecked") var type = (Class<? extends O>) row.getClass();
         var column = parseColumn(generated, type, mapper);
         try {
-            var key = executeInsertWithKey(parseInsert((O) row, mapper, column.name()), column);
-            var values = new LinkedHashMap<String, Object>();
-            // assemble() expects what a result set holds, in which an enum is its name
-            mapper.disassemble((O) row).forEach((name, value) -> values.put(name, value instanceof Enum<?> e ? e.name() : value));
-            values.put(column.name(), key);
-            @SuppressWarnings("unchecked") var saved = (T) mapper.assemble(type, values);
-            return saved;
+            @SuppressWarnings("unchecked") var key = (K) executeInsertWithKey(parseInsert((O) row, mapper, column.name()), column);
+            return key;
         } catch (SQLException e) {
             throw new QueryException(e.getMessage(), e);
         }

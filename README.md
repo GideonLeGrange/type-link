@@ -129,13 +129,14 @@ db.from(Invoice.class)
 
 db.insert(invoice);
 db.insertAll(invoices);                                        // one JDBC batch
-Invoice saved = db.insertWithKey(new Invoice(null, clientId, dueDate), Invoice::id);
+long id = db.insertWithKey(new Invoice(null, clientId, dueDate), Invoice::id);
 ```
 
 A forgotten `where` does not compile. To change every row you must say so with `deleteAll()`,
 `setAll(...)` or `setAllExpr(...)`. `insertWithKey` leaves the named column out, reads the
-value the database made back through JDBC generated keys, and returns a new row with it filled
-in. Inserting needs a mapper that implements `TableMapper.disassemble`; `RECORD_MAPPER` and
+value the database made back through JDBC generated keys, and returns that value, so you build
+the saved row from it if you want one. Nothing else the database may have changed on the way in
+(a default, a trigger) is read back. Inserting needs a mapper that implements `TableMapper.disassemble`; `RECORD_MAPPER` and
 `BeanMapper` do.
 
 Outside a transaction every write runs in a transaction of its own. To group several:
