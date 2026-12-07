@@ -22,6 +22,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static me.legrange.typelink.sql.generator.SqlGenerator.generate;
+import static me.legrange.typelink.sql.generator.SqlGenerator.generateDelete;
 
 public final class SqlDatabase<O> extends Database<O>{
 
@@ -194,6 +195,33 @@ public final class SqlDatabase<O> extends Database<O>{
 
     public List<List<?>> query(SqlQuery query) throws SQLException {
         return readFromSql(generate(query, quoter(), dialect), query.select().columns());
+    }
+
+    /**
+     * Outside a {@link #transaction} the delete runs in a transaction of its own, so it is committed whatever
+     * auto-commit state the supplier's connections arrive in. Inside one it simply joins.
+     */
+    @Override
+    protected int executeDelete(SqlQuery query) throws SQLException {
+        var fragment = generateDelete(query, quoter(), dialect);
+        if (transaction != null) {
+            return update(fragment);
+        }
+        return transaction(tx -> {
+            try {
+                return ((SqlDatabase<O>) tx).update(fragment);
+            } catch (SQLException e) {
+                throw new QueryException(e.getMessage(), e);
+            }
+        });
+    }
+
+    private int update(SqlFragment fragment) throws SQLException {
+        try (var con = getConnection();
+             var stmt = con.prepareStatement(fragment.sql())) {
+            bind(stmt, fragment.params());
+            return stmt.executeUpdate();
+        }
     }
 
     private IdentifierQuoter quoter() throws SQLException {

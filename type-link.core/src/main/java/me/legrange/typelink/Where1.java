@@ -22,4 +22,11 @@ public sealed interface Where1<T1> extends Limit1<T1> permits WhereLink1 {
 
     Distinct1<T1> distinct();
 
+    /**
+     * Deletes the rows that match the {@code where} (and any {@code and}/{@code or}) so far and returns how many rows
+     * were deleted. There is deliberately no way to call this without a condition; use {@link From1#deleteAll()} to
+     * say that every row should go.
+     */
+    int delete() throws QueryException;
+
 }

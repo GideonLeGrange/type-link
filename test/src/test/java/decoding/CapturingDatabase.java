@@ -2,6 +2,8 @@ package decoding;
 
 import me.legrange.typelink.Database;
 import me.legrange.typelink.TableMapper;
+import me.legrange.typelink.sql.generator.Dialect;
+import me.legrange.typelink.sql.generator.IdentifierQuoter;
 import me.legrange.typelink.sql.generator.SqlGenerator;
 import me.legrange.typelink.sql.structure.SqlQuery;
 
@@ -40,6 +42,22 @@ final class CapturingDatabase extends Database<Record> {
     protected List<List<?>> query(SqlQuery query) {
         this.captured = query;
         return List.of();
+    }
+
+    @Override
+    protected int executeDelete(SqlQuery query) {
+        this.captured = query;
+        return 0;
+    }
+
+    /** The {@code DELETE} generated for the query most recently built against this database. */
+    String deleteSql() {
+        return SqlGenerator.generateDelete(requireCaptured(), IdentifierQuoter.NONE, Dialect.DEFAULT).sql();
+    }
+
+    /** The bind parameters of that {@code DELETE}, in order. */
+    List<Object> deleteParams() {
+        return SqlGenerator.generateDelete(requireCaptured(), IdentifierQuoter.NONE, Dialect.DEFAULT).params();
     }
 
     /** The SQL generated for the query most recently built against this database. */

@@ -53,6 +53,28 @@ public final class SqlGenerator {
         return new SqlGenerator(quoter, dialect).generateQuery(query);
     }
 
+    /**
+     * Generates a {@code DELETE} for the table and {@code WHERE} of a parsed query. The query's select list is not
+     * used: the parser always produces one, and ignoring it is simpler than teaching the parser about queries
+     * that select nothing.
+     *
+     * <p>Columns in the {@code WHERE} stay qualified with the table name ({@code DELETE FROM Invoice WHERE
+     * Invoice.paid = ?}), which H2, MariaDB and PostgreSQL all accept, and which keeps a correlated sub-query's
+     * reference to the row being deleted working.
+     */
+    public static SqlFragment generateDelete(SqlQuery query, IdentifierQuoter quoter, Dialect dialect) {
+        return new SqlGenerator(quoter, dialect).generateDelete(query);
+    }
+
+    private SqlFragment generateDelete(SqlQuery query) {
+        if (query.from().tables().size() != 1 || !query.joins().joins().isEmpty() || !query.groupBy().groupBy().isEmpty()
+                || !query.having().clause().isEmpty() || !query.order().order().isEmpty()
+                || query.select().distinct() || !(query.limit() instanceof SqlNotLimited)) {
+            throw new SqlGenerateException("Only a single table with an optional WHERE can be deleted from. BUG!");
+        }
+        return text("DELETE FROM " + quoter.quote(query.from().tables().getFirst().name())).plus(where(query.where()));
+    }
+
     private SqlFragment generateQuery(SqlQuery query) {
         return text("SELECT ")
                 .plus(select(query.select()))

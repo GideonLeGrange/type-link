@@ -19,5 +19,12 @@ public sealed interface Or1<T1> extends Limit1<T1> permits OrLink1 {
     Limit1<T1> limit(int limit, int offset);
 
     Distinct1<T1> distinct();
-}
 
+    /**
+     * Deletes the rows that match the {@code where} (and any {@code and}/{@code or}) so far and returns how many rows
+     * were deleted. There is deliberately no way to call this without a condition; use {@link From1#deleteAll()} to
+     * say that every row should go.
+     */
+    int delete() throws QueryException;
+
+}

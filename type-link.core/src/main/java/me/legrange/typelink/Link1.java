@@ -81,6 +81,14 @@ abstract sealed class Link1<T1> extends Link permits AndLink1, DistinctLink1, Fr
     }
 
 
+    public int delete() {
+        return database().delete(new FunctionSelectionLink(this, new Select1<>(Selector.Type.LIST_ROW, t -> t)));
+    }
+
+    public int deleteAll() {
+        return delete();
+    }
+
     public List<T1> list() {
         return list(new Select1<>(Selector.Type.LIST_ROW, t -> t));
     }

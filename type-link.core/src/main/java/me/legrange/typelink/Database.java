@@ -64,6 +64,18 @@ public abstract class Database<O> {
         throw new UnsupportedOperationException("This database does not support transactions");
     }
 
+    /**
+     * Deletes the rows the chain selects and returns how many there were. Only the table and the {@code WHERE} of the
+     * chain count, and the arity-1 interfaces only offer this where nothing else can be in it.
+     */
+    final int delete(SelectionLink link) {
+        try {
+            return executeDelete(parseChain(link, mapper));
+        } catch (SQLException e) {
+            throw new QueryException(e.getMessage(), e);
+        }
+    }
+
     final <T> List<T> list(SelectionLink link) {
         try {
             //noinspection unchecked
@@ -87,6 +99,16 @@ public abstract class Database<O> {
     }
 
     protected abstract List<List<?>> query(SqlQuery query) throws SQLException;
+
+    /**
+     * Runs a {@code DELETE} for the table and {@code WHERE} of {@code query}.
+     *
+     * @return the number of rows deleted
+     * @throws UnsupportedOperationException if this database does not talk to a real connection
+     */
+    protected int executeDelete(SqlQuery query) throws SQLException {
+        throw new UnsupportedOperationException("This database does not support delete");
+    }
 
     protected final TableMapper<O> mapper() {
         return mapper;
