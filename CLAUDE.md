@@ -39,10 +39,10 @@ db.from(Invoice.class)
   Maven reuses the debug-bearing classes and the profile tests nothing. CI (`.github/workflows/build.yml`) runs both
   the normal and `no-debug-info` builds.
 - To release: `mvn -P release deploy`. It is GPG-signed and staged on the Central Portal with `autoPublish=false`.
-- As of 2026-12, the suite has 871 tests and all pass on H2. With `TEST_DATABASES=all` it has 2253 (H2, MariaDB 10.5,
+- As of 2026-12, the suite has 883 tests and all pass on H2. With `TEST_DATABASES=all` it has 2271 (H2, MariaDB 10.5,
   PostgreSQL 16), and one fails on MariaDB: `Test_4100_SubQueryGaps.testSubQueryWithLimitInWhere`, because MariaDB
   does not support `LIMIT` inside an `IN` sub-query. It fails on `main` as well.
-- `-P no-debug-info` also passes (871 tests, 2 skipped). A local variable declared inside a lambda body has no slot
+- `-P no-debug-info` also passes (883 tests, 2 skipped). A local variable declared inside a lambda body has no slot
   entry without a `LocalVariableTable`, so `BytecodeParser.local` makes one on the first store; before that,
   `Test_6040_LocalVariablesInLambdaBody` threw a `NullPointerException` there, on `main` too.
 
@@ -221,9 +221,11 @@ db.from(Invoice.class)
   - The default `Dialect` uses `LIMIT n OFFSET m`, `CONCAT(...)` and `FULL OUTER JOIN`, so SQL Server and Oracle
     (pre-12c syntax) are not supported until a dialect for them exists.
   - The `fullJoin` test only runs its assertion on PostgreSQL; MariaDB has no FULL JOIN.
-- **Captured variables inside arithmetic fail**, in a projection, a `where` or a `setExpr`: `c.id() * bump` with a
-  captured local throws "Don't know how to determine SQL table from long". `ColumnResolver.column` treats an
-  `Argument` as a row. A captured variable in a comparison (`c.id() > bump`) works, via `ClauseBuilder`.
+- **A captured variable is a bound constant everywhere a value lambda is read**, including as an operand of arithmetic
+  (`c.id() * bump`) in a projection, a `where`, an `orderBy` and a `setExpr`. `ColumnResolver.column` takes an `Argument`
+  for a table only when `isRowParameter()`, and `columns(Context, Lambda)` binds the lambda's captured values the way
+  `ClauseBuilder` does (a nested lambda with none of its own keeps the enclosing scope's). Before this, only a
+  comparison against a captured variable worked.
 - `.where(a).or(b).and(c)` folds left: `(a OR b) AND c`. The generator adds parentheses where precedence requires.
   Within a single lambda, Java's `&&`/`||` precedence applies.
 - An empty `IN` list becomes `1 = 0` (and `NOT IN` becomes `1 = 1`). Enums bind as `name()`. `char` literals compared

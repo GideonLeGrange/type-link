@@ -61,7 +61,11 @@ final class ColumnResolver {
         return switch (value) {
             case Constant<?> cv -> constant(cv);
             case StaticFieldReference fw -> constant(fw);
-            case Argument arg -> tableForType(context, arg.type());
+            // A lambda's own row parameter stands for a table. Anything else it was handed is a value it captured,
+            // which is bound like any other constant: `c.id() * bump` multiplies by the value of `bump`.
+            case Argument arg -> arg.isRowParameter()
+                    ? tableForType(context, arg.type())
+                    : new SqlConstant(Values.capturedArgument(context, arg));
             case MethodCall methodCall -> methodCall(context, methodCall);
             case ConstructorCall constructorCall -> constructorCall(context, constructorCall);
             case Operator operator -> operator(context, operator);
@@ -97,7 +101,12 @@ final class ColumnResolver {
         return column(context, LambdaValues.resolve(context.mapper(), context.types(), LambdaParser.parse(function)));
     }
 
-    private static List<SqlColumn> columns(Context context, Lambda lambda) {
+    private static List<SqlColumn> columns(Context outer, Lambda lambda) {
+        // The values a lambda captured travel with it, so they are what its captured arguments are positions in. A nested
+        // lambda carries none of its own: what it captured was substituted for the enclosing scope's values while the
+        // bytecode was read, so it reads the enclosing lambda's. ClauseBuilder does the same for a predicate; without it
+        // here a captured variable had nothing to be read from in a projection, an ordering or a grouping.
+        var context = outer.withArgs(lambda.arguments().isEmpty() ? outer.args() : lambda.arguments());
         var value = lambda.value();
         return switch (value) {
             case ConstructorCall cc -> constructorCallList(context, cc);

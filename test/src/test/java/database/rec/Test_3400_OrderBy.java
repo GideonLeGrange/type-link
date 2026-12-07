@@ -113,12 +113,15 @@ public final class Test_3400_OrderBy extends DatabaseTest {
                         SELECT Invoice.* FROM Invoice
                         JOIN Client ON Invoice.clientId = Client.id
                         JOIN Person ON Client.id = Person.clientId
-                        ORDER BY Person.age DESC, Invoice.invoiceDate""",
+                        ORDER BY Person.age DESC, Invoice.invoiceDate, Invoice.id""",
                 from(testDb, Invoice.class)
                         .join(Client.class, (i, c) -> i.clientId().equals(c.id()))
                         .join(Person.class, (_, c, p) -> c.id().equals(p.clientId()))
                         .orderByDescending((_, _, p) -> p.age())
                         .thenBy((i, _, _) -> i.invoiceDate())
+                        // age and date alone leave ties (invoices of one date for clients of one age) whose order a
+                        // database may choose differently for two queries that select the same rows; the id settles it
+                        .thenBy((i, _, _) -> i.id())
                         .list((i, _, _) -> i),
                 Invoice.class);
     }
