@@ -39,10 +39,10 @@ db.from(Invoice.class)
   Maven reuses the debug-bearing classes and the profile tests nothing. CI (`.github/workflows/build.yml`) runs both
   the normal and `no-debug-info` builds.
 - To release: `mvn -P release deploy`. It is GPG-signed and staged on the Central Portal with `autoPublish=false`.
-- As of 2026-12, the suite has 883 tests and all pass on H2. With `TEST_DATABASES=all` it has 2271 (H2, MariaDB 10.5,
+- As of 2026-12, the suite has 887 tests and all pass on H2. With `TEST_DATABASES=all` it has 2283 (H2, MariaDB 10.5,
   PostgreSQL 16), and one fails on MariaDB: `Test_4100_SubQueryGaps.testSubQueryWithLimitInWhere`, because MariaDB
   does not support `LIMIT` inside an `IN` sub-query. It fails on `main` as well.
-- `-P no-debug-info` also passes (883 tests, 2 skipped). A local variable declared inside a lambda body has no slot
+- `-P no-debug-info` also passes (887 tests, 2 skipped). A local variable declared inside a lambda body has no slot
   entry without a `LocalVariableTable`, so `BytecodeParser.local` makes one on the first store; before that,
   `Test_6040_LocalVariablesInLambdaBody` threw a `NullPointerException` there, on `main` too.
 
@@ -226,6 +226,9 @@ db.from(Invoice.class)
   for a table only when `isRowParameter()`, and `columns(Context, Lambda)` binds the lambda's captured values the way
   `ClauseBuilder` does (a nested lambda with none of its own keeps the enclosing scope's). Before this, only a
   comparison against a captured variable worked.
+  - A captured `null` in arithmetic is a `NULL` parameter, so the result is `NULL` (Java would throw an NPE; the query
+    follows SQL, as for a comparison). Reading a projection back needs the result's type: `Types.promote` lets the other
+    operand decide when one is a null constant. Like every computed number, a `NULL` result reads as zero.
 - `.where(a).or(b).and(c)` folds left: `(a OR b) AND c`. The generator adds parentheses where precedence requires.
   Within a single lambda, Java's `&&`/`||` precedence applies.
 - An empty `IN` list becomes `1 = 0` (and `NOT IN` becomes `1 = 1`). Enums bind as `name()`. `char` literals compared

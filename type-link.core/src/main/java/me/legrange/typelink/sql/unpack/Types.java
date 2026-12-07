@@ -10,7 +10,8 @@ final class Types {
     public static Class<?> typeFor(SqlColumn column) {
         return switch (column) {
             case SqlAll _ -> throw new UnpackException("Can't determine type for *. BUG!");
-            case SqlConstant sqlConstant -> sqlConstant.value().getClass();
+            // A null has no class. It is Object here, and promote() lets the other operand of an operation decide.
+            case SqlConstant sqlConstant -> sqlConstant.value() == null ? Object.class : sqlConstant.value().getClass();
             case SqlFunction sqlFunction -> typeFor(sqlFunction);
             case SqlOperation sqlOperation -> typeFor(sqlOperation);
             case SqlTable sqlTable -> sqlTable.type();
@@ -34,8 +35,24 @@ final class Types {
         return promote(column.left(), column.right());
     }
 
+    /**
+     * The type of an operation on two operands. A captured variable that is {@code null} is a {@code NULL} parameter,
+     * and the operation is {@code NULL} too, but it still has the type its other operand gives it: {@code id * null} is
+     * a number, which is read the way every computed number is read. Taking the type of the null itself would
+     * promote to the default of {@code Integer} and read a {@code Long} column's result wrongly.
+     */
     private static Class<?> promote(SqlColumn left, SqlColumn right) {
+        if (isNull(left)) {
+            return typeFor(right);
+        }
+        if (isNull(right)) {
+            return typeFor(left);
+        }
         return promoteTypes(typeFor(left), typeFor(right));
+    }
+
+    private static boolean isNull(SqlColumn column) {
+        return column instanceof SqlConstant constant && constant.value() == null;
     }
 
     private static Class<?> promoteTypes(Class<?> left, Class<?> right) {
