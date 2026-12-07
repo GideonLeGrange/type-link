@@ -42,8 +42,9 @@ db.from(Invoice.class)
 - As of 2026-12, the suite has 871 tests and all pass on H2. With `TEST_DATABASES=all` it has 2253 (H2, MariaDB 10.5,
   PostgreSQL 16), and one fails on MariaDB: `Test_4100_SubQueryGaps.testSubQueryWithLimitInWhere`, because MariaDB
   does not support `LIMIT` inside an `IN` sub-query. It fails on `main` as well.
-- Under `-P no-debug-info`, `Test_6040_LocalVariablesInLambdaBody` has 2 errors (a `NullPointerException`). They occur
-  on `main` too.
+- `-P no-debug-info` also passes (871 tests, 2 skipped). A local variable declared inside a lambda body has no slot
+  entry without a `LocalVariableTable`, so `BytecodeParser.local` makes one on the first store; before that,
+  `Test_6040_LocalVariablesInLambdaBody` threw a `NullPointerException` there, on `main` too.
 
 ## Public API (package `me.legrange.typelink`)
 
