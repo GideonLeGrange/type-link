@@ -6,7 +6,9 @@ numbers, so grep for them.
 ## What it is
 
 Type-safe SQL for Java: query predicates and projections are ordinary **serializable lambdas**. At run time the
-library reads each lambda's **bytecode** (JDK `java.lang.classfile` API) and turns it into SQL.
+library reads each lambda's **bytecode** (JDK `java.lang.classfile` API) and turns it into SQL. On the `v2` branch it
+also writes: single-table `INSERT`, `UPDATE` and `DELETE`, inside an optional transaction (see "Writes and
+transactions" under Public API).
 
 ```java
 db.from(Invoice.class)
@@ -37,7 +39,11 @@ db.from(Invoice.class)
   Maven reuses the debug-bearing classes and the profile tests nothing. CI (`.github/workflows/build.yml`) runs both
   the normal and `no-debug-info` builds.
 - To release: `mvn -P release deploy`. It is GPG-signed and staged on the Central Portal with `autoPublish=false`.
-- As of 2026-12, the suite has 810 tests and all pass on H2.
+- As of 2026-12, the suite has 871 tests and all pass on H2. With `TEST_DATABASES=all` it has 2253 (H2, MariaDB 10.5,
+  PostgreSQL 16), and one fails on MariaDB: `Test_4100_SubQueryGaps.testSubQueryWithLimitInWhere`, because MariaDB
+  does not support `LIMIT` inside an `IN` sub-query. It fails on `main` as well.
+- Under `-P no-debug-info`, `Test_6040_LocalVariablesInLambdaBody` has 2 errors (a `NullPointerException`). They occur
+  on `main` too.
 
 ## Public API (package `me.legrange.typelink`)
 
@@ -72,6 +78,26 @@ db.from(Invoice.class)
   row work.
 - `QueryParser.parsePredicate(QueryPredicate1, Class, TableMapper)` compiles a single predicate to a `SqlClause`.
   External callers (ObjDB) use it for row-level rules.
+- **Writes and transactions** (arity 1 only, since multi-table `UPDATE`/`DELETE` is dialect-specific):
+  - `db.transaction(tx -> ...)` and `db.transaction(Isolation, tx -> ...)` run the work on one pinned connection:
+    commit when it returns, roll back and rethrow the same exception when it throws. A nested `tx.transaction(...)`
+    joins the running one. If a nested call fails and the caller swallows the exception, the transaction is doomed:
+    later queries throw `QueryException` and the outermost call rolls back and throws instead of committing (the same
+    rule as ObjDB's `SqlApi.inTransaction`). The `tx` handed to the work refuses to run once the transaction has ended.
+    The work is a `Function`, so there is no `Consumer` overload (expression lambdas would be ambiguous).
+  - `where(...).delete()` (also after `and`/`or`) returns the row count. `from(X).deleteAll()` is the only way to
+    delete without a condition; it exists only on `From1`, so a forgotten `where` does not compile.
+  - `where(...).set(Invoice::status, "PAID").setExpr(Invoice::total, i -> i.total() * 2).update()` returns the row
+    count. `set` binds a plain value (`null` sets `NULL`); `setExpr` decodes a lambda over the row. `From1.setAll` /
+    `setAllExpr` update every row. `Update1` has no way back to `list()`. A column assigned twice is refused.
+  - `db.insert(row)`, `db.insertAll(rows)` (one JDBC batch) and `db.insertGenerating(row, Invoice::id)`, which leaves
+    the column out, reads it back through JDBC generated keys and returns a **new** row (rows are usually immutable)
+    built by `TableMapper.assemble`. One generated column per insert.
+  - Outside `transaction()` every write runs in a transaction of its own, so it is committed whatever auto-commit
+    state the supplier's connections arrive in. Inside one it joins and is rolled back with it.
+  - A row is read by `TableMapper.disassemble(object)`, the inverse of `assemble`. `RecordMapper` and `BeanMapper`
+    implement it; it defaults to throwing `UnsupportedOperationException`, so a custom mapper (ObjDB's, the tests'
+    `OptionalMapper`) cannot insert until it implements it.
 - Exceptions:
   - `QueryException` wraps `SQLException`.
   - `QueryParseException`, `SqlGenerateException` and `UnpackException` cover parse, generate and unpack failures.
@@ -135,6 +161,19 @@ db.from(Invoice.class)
 
 ## Conventions and how to change things
 
+- **Writes have their own SQL models**, not a `SqlQuery` with parts ignored: `SqlDelete`, `SqlUpdate`, `SqlInsert`
+  (with `SqlAssignment`), built by `QueryParser.parseDelete` / `parseUpdate` / `parseInsert` from the table and `WHERE`
+  only, written by `SqlGenerator.generateDelete` / `generateUpdate` / `generateInsert` and run by
+  `SqlDatabase.executeDelete` / `executeUpdate` / `executeInsert` through its private `write(...)`, which supplies the
+  transaction. The `Link` chain for writes is `Update1`/`SetLink1`, `Link1.delete()` and friends. `Json` does not
+  handle them. The `UPDATE` writes the assigned column unqualified on the left (PostgreSQL refuses a qualified one)
+  and everything else qualified.
+- **Dialects**: `sql/generator/Dialect` holds the places where SQL differs: `limit(limit, offset)` and
+  `supportsFullOuterJoin()`. Its defaults are `LIMIT n OFFSET m` and `FULL OUTER JOIN`, which is what was emitted
+  before dialects existed. It is passed through `SqlGenerator.generate`, a `SqlDatabase` constructor and
+  `WithMapper.dialect(...)`. Only `Dialect.DEFAULT` exists, and there is no detection from `DatabaseMetaData` yet.
+  Add a method only when a real database needs it (`CONCAT` is deliberately not one).
+
 - Sealed interfaces with exhaustive `switch` and pattern matching are used throughout. **When you add a subtype to
   `Value`, `Expression`, `SqlColumn`, `SqlClause` or similar, the compiler shows you every switch to update.**
 - `type-link.json/Json.java` dispatches on `getSimpleName()` strings (`"SqlEq" -> ...`), so **it is not
@@ -151,23 +190,39 @@ db.from(Invoice.class)
   paragraphs.
 - Tests, under `test/src/test/java`:
   - Classes are named `Test_NNNN_Description`; the number groups the topic (0xxx basics, 4xxx sub-queries,
-    5xxx-6xxx decoding, 7xxx concurrency/reloading/optional, 9000 SQL injection).
+    5xxx-6xxx decoding, 7xxx concurrency/reloading/optional, 71xx writes, 9000 SQL injection).
   - `database/rec/*` and `database/bean/*` extend `DatabaseTest`/`BeanDatabaseTest`. They are `@TestTemplate`s,
     run per database, and compare results against hand-written SQL. Schema: `test/src/test/resources/schema.sql`;
     fixtures in `rec/`, `bean/` and `TestData`.
   - `decoding/*` uses `CapturingDatabase`, which runs no SQL. They assert on `db.sql()`/`db.params()`, so they are
     fast and need no database.
   - `optional/*` uses a custom `OptionalMapper` for `Optional`-returning getters.
+  - The write tests (`Test_7100_Transactions`, `Test_7110_Delete`, `Test_7120_Update`, `Test_7130_Insert`) are
+    `@TestTemplate`s too. They build their own tables per test (`@BeforeEach`), using `database/testing/WriteSupport`
+    (DDL runner, the auto-increment key definition that differs per database, a database whose connections have
+    auto-commit off). The decoding side is `Test_5060_Dialect` and `Test_5070`-`5090` (delete, update, insert), which
+    use `CapturingDatabase.deleteSql()`/`updateSql()`/`insertSql()`.
+  - H2's identity counter does not advance on explicit ids, MariaDB's does; tests that mix explicit and generated keys
+    use explicit ids from 1001 up and do not assert on the generated values.
 
 ## Sharp edges / behaviour worth knowing
 
-- **Each query borrows and closes a connection** (`SqlDatabase.readFromSql` uses try-with-resources). There is no
-  transaction API. To run inside a caller's transaction, the supplier must hand out a non-closing proxy.
-- **Read-only.** There is no INSERT, UPDATE or DELETE. The library only does SELECT.
-- **One SQL dialect.**
-  - It uses `LIMIT n OFFSET m`, `CONCAT(...)` and `FULL OUTER JOIN`, so SQL Server and Oracle (pre-12c syntax) are
-    not supported.
+- **Outside `transaction()` each query borrows and closes a connection** (`SqlDatabase.readFromSql` uses
+  try-with-resources). Inside one, the `tx` database hands the library a proxy of the transaction's connection whose
+  `close()` does nothing, which is also how to run inside a caller's own transaction: the supplier must hand out such
+  a non-closing proxy. A query built from the outer `db` inside the callback borrows its own connection and is
+  **outside** the transaction.
+- **Writes are single-table and portable-subset only.** No upsert, no `RETURNING`, no multi-table `UPDATE`/`DELETE`, no
+  `INSERT ... DEFAULT VALUES` (a table whose every column is generated is refused). `insertGenerating` relies on
+  JDBC generated keys, read by position when the result has one column (H2, MariaDB) and by name when it has several
+  (PostgreSQL returns every column).
+- **One SQL dialect so far.**
+  - The default `Dialect` uses `LIMIT n OFFSET m`, `CONCAT(...)` and `FULL OUTER JOIN`, so SQL Server and Oracle
+    (pre-12c syntax) are not supported until a dialect for them exists.
   - The `fullJoin` test only runs its assertion on PostgreSQL; MariaDB has no FULL JOIN.
+- **Captured variables inside arithmetic fail**, in a projection, a `where` or a `setExpr`: `c.id() * bump` with a
+  captured local throws "Don't know how to determine SQL table from long". `ColumnResolver.column` treats an
+  `Argument` as a row. A captured variable in a comparison (`c.id() > bump`) works, via `ClauseBuilder`.
 - `.where(a).or(b).and(c)` folds left: `(a OR b) AND c`. The generator adds parentheses where precedence requires.
   Within a single lambda, Java's `&&`/`||` precedence applies.
 - An empty `IN` list becomes `1 = 0` (and `NOT IN` becomes `1 = 1`). Enums bind as `name()`. `char` literals compared
