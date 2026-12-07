@@ -92,8 +92,8 @@ db.from(Invoice.class)
     count. `set` binds a plain value (`null` sets `NULL`); `setExpr` decodes a lambda over the row. `From1.setAll` /
     `setAllExpr` update every row. `Update1` has no way back to `list()`. A column assigned twice is refused.
   - `db.insert(row)`, `db.insertAll(rows)` (one JDBC batch) and `db.insertWithKey(row, Invoice::id)`, which leaves
-    the column out, reads it back through JDBC generated keys and returns a **new** row (rows are usually immutable)
-    built by `TableMapper.assemble`. One generated column per insert.
+    the column out, reads it back through JDBC generated keys and returns that key (typed `K` from the method reference), not a
+    row, so it needs no `TableMapper.assemble`. One generated column per insert.
   - Outside `transaction()` every write runs in a transaction of its own, so it is committed whatever auto-commit
     state the supplier's connections arrive in. Inside one it joins and is rolled back with it.
   - A row is read by `TableMapper.disassemble(object)`, the inverse of `assemble`. `RecordMapper` and `BeanMapper`

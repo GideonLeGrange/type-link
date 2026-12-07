@@ -108,20 +108,21 @@ public final class Test_7130_Insert extends DatabaseTest {
     }
 
     @TestTemplate
-    public void insertWithKeyReturnsTheRowWithTheKeyTheDatabaseChose(TestDatabase db) {
-        var first = sql(db).insertWithKey(new Part(null, "gear", 5, Kind.LARGE), Part::id);
-        var second = sql(db).insertWithKey(new Part(null, "cog", null, Kind.SMALL), Part::id);
+    public void insertWithKeyReturnsTheKeyTheDatabaseChose(TestDatabase db) {
+        Integer first = sql(db).insertWithKey(new Part(null, "gear", 5, Kind.LARGE), Part::id);
+        Integer second = sql(db).insertWithKey(new Part(null, "cog", null, Kind.SMALL), Part::id);
 
-        assertThat(first.id()).isNotNull();
-        assertThat(second.id()).isGreaterThan(first.id());
-        assertThat(first).isEqualTo(new Part(first.id(), "gear", 5, Kind.LARGE));
-        assertThat(parts(db)).containsExactly(first, second);
+        assertThat(first).isNotNull();
+        assertThat(second).isGreaterThan(first);
+        assertThat(parts(db)).containsExactly(
+                new Part(first, "gear", 5, Kind.LARGE),
+                new Part(second, "cog", null, Kind.SMALL));
     }
 
     @TestTemplate
     public void theValueGivenForAGeneratedColumnIsIgnored(TestDatabase db) {
-        var saved = sql(db).insertWithKey(new Part(999, "gear", 1, Kind.SMALL), Part::id);
-        assertThat(saved.id()).isNotEqualTo(999);
+        var key = sql(db).insertWithKey(new Part(999, "gear", 1, Kind.SMALL), Part::id);
+        assertThat(key).isNotEqualTo(999);
     }
 
     @TestTemplate
@@ -136,8 +137,8 @@ public final class Test_7130_Insert extends DatabaseTest {
     public void anInsertInsideATransactionIsRolledBackWithIt(TestDatabase db) {
         assertThatThrownBy(() -> sql(db).transaction(tx -> {
             tx.insert(new Part(1001, "gone", 1, Kind.SMALL));
-            var saved = tx.insertWithKey(new Part(null, "gone too", 1, Kind.SMALL), Part::id);
-            assertThat(tx.from(Part.class).list()).hasSize(2).contains(saved);
+            var key = tx.insertWithKey(new Part(null, "gone too", 1, Kind.SMALL), Part::id);
+            assertThat(tx.from(Part.class).list()).hasSize(2).extracting(Part::id).contains(key);
             throw new IllegalStateException("abort");
         })).isInstanceOf(IllegalStateException.class);
         assertThat(parts(db)).isEmpty();
@@ -146,9 +147,9 @@ public final class Test_7130_Insert extends DatabaseTest {
     @TestTemplate
     public void insertsUpdatesAndDeletesShareATransaction(TestDatabase db) {
         sql(db).transaction(tx -> {
-            var saved = tx.insertWithKey(new Part(null, "gear", 1, Kind.SMALL), Part::id);
+            var key = tx.insertWithKey(new Part(null, "gear", 1, Kind.SMALL), Part::id);
             tx.insert(new Part(1050, "cog", 1, Kind.SMALL));
-            tx.from(Part.class).where(p -> p.id() == saved.id()).set(Part::qty, 9).update();
+            tx.from(Part.class).where(p -> p.id() == key).set(Part::qty, 9).update();
             tx.from(Part.class).where(p -> p.id() == 1050).delete();
             return null;
         });
@@ -169,11 +170,13 @@ public final class Test_7130_Insert extends DatabaseTest {
         }, new BeanMapper<>(Base.class));
         var bolt = new Bolt();
         bolt.setName("hex");
-        var saved = beans.insertWithKey(bolt, Bolt::getId);
+        var key = beans.insertWithKey(bolt, Bolt::getId);
 
-        assertThat(saved.getId()).isNotNull();
-        assertThat(saved.getName()).isEqualTo("hex");
-        assertThat(beans.from(Bolt.class).list()).singleElement().extracting(Bolt::getName).isEqualTo("hex");
+        assertThat(key).isNotNull();
+        assertThat(beans.from(Bolt.class).list()).singleElement().satisfies(b -> {
+            assertThat(b.getId()).isEqualTo(key);
+            assertThat(b.getName()).isEqualTo("hex");
+        });
     }
 
     @TestTemplate
