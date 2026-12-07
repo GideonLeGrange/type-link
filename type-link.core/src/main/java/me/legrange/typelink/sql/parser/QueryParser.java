@@ -67,6 +67,54 @@ public final class QueryParser {
         return parse(chain, list -> enclosing.nest(enclosing.args(), types(list)));
     }
 
+    /**
+     * Parse a chain of query parts into a {@code DELETE}: the one table and the {@code WHERE}. The chain has no
+     * select, join, grouping, order or limit to look at, and the arity-1 interfaces only let a {@code where},
+     * {@code and} or {@code or} reach this far.
+     */
+    public static SqlDelete parseDelete(Link chain, TableMapper<?> mapper) throws QueryParseException {
+        var list = toList(chain);
+        var context = new Context(mapper, List.of(), types(list));
+        return new SqlDelete(table(context, list), where(context, list));
+    }
+
+    /**
+     * Parse a chain of query parts into an {@code UPDATE}: the one table, the assignments in the order they were
+     * written, and the {@code WHERE}.
+     *
+     * <p>Each assignment's column is resolved like a projection and must come out as a plain column of the table: it
+     * is the left-hand side of {@code =}, so a method reference that is not a column, or a lambda that computes
+     * something, is refused. A column assigned twice is refused as well, since databases disagree about what that
+     * means and none of them is likely what was meant.
+     */
+    public static SqlUpdate parseUpdate(Link chain, TableMapper<?> mapper) throws QueryParseException {
+        var list = toList(chain);
+        var context = new Context(mapper, List.of(), types(list));
+        var assignments = new ArrayList<SqlAssignment>();
+        for (var link : list) {
+            if (link instanceof SetLink set) {
+                var column = column(context, link.lambda());
+                if (!(column instanceof SqlTableColumn target)) {
+                    throw new QueryParseException("Only a column of the table can be assigned to. BUG!");
+                }
+                if (assignments.stream().anyMatch(a -> a.column().name().equals(target.name()))) {
+                    throw new QueryParseException(format("Column %s is assigned more than once", target.name()));
+                }
+                var value = set.valueLambda() == null ? new SqlConstant(set.value()) : column(context, set.valueLambda());
+                assignments.add(new SqlAssignment(target, value));
+            }
+        }
+        return new SqlUpdate(table(context, list), List.copyOf(assignments), where(context, list));
+    }
+
+    private static SqlTableRef table(Context context, List<Link> list) {
+        var tables = from(context, list).tables();
+        if (tables.size() != 1) {
+            throw new QueryParseException("Only a single table can be changed. BUG!");
+        }
+        return tables.getFirst();
+    }
+
     private static SqlQuery parse(Link chain, Function<List<Link>, Context> scope)
             throws QueryParseException {
         var list = toList(chain);

@@ -54,25 +54,33 @@ public final class SqlGenerator {
     }
 
     /**
-     * Generates a {@code DELETE} for the table and {@code WHERE} of a parsed query. The query's select list is not
-     * used: the parser always produces one, and ignoring it is simpler than teaching the parser about queries
-     * that select nothing.
+     * Generates a {@code DELETE}.
      *
      * <p>Columns in the {@code WHERE} stay qualified with the table name ({@code DELETE FROM Invoice WHERE
      * Invoice.paid = ?}), which H2, MariaDB and PostgreSQL all accept, and which keeps a correlated sub-query's
      * reference to the row being deleted working.
      */
-    public static SqlFragment generateDelete(SqlQuery query, IdentifierQuoter quoter, Dialect dialect) {
-        return new SqlGenerator(quoter, dialect).generateDelete(query);
+    public static SqlFragment generateDelete(SqlDelete delete, IdentifierQuoter quoter, Dialect dialect) {
+        var generator = new SqlGenerator(quoter, dialect);
+        return text("DELETE FROM " + quoter.quote(delete.table().name())).plus(generator.where(delete.where()));
     }
 
-    private SqlFragment generateDelete(SqlQuery query) {
-        if (query.from().tables().size() != 1 || !query.joins().joins().isEmpty() || !query.groupBy().groupBy().isEmpty()
-                || !query.having().clause().isEmpty() || !query.order().order().isEmpty()
-                || query.select().distinct() || !(query.limit() instanceof SqlNotLimited)) {
-            throw new SqlGenerateException("Only a single table with an optional WHERE can be deleted from. BUG!");
-        }
-        return text("DELETE FROM " + quoter.quote(query.from().tables().getFirst().name())).plus(where(query.where()));
+    /**
+     * Generates an {@code UPDATE}.
+     *
+     * <p>The column on the left of each {@code =} is written without the table name, because PostgreSQL refuses a
+     * qualified one there and the others accept it either way. Everything on the right, and in the {@code WHERE},
+     * stays qualified, so {@code SET total = Invoice.total * ?} reads the row's old value on every database. The
+     * bound values of the {@code SET} come before those of the {@code WHERE}, as they appear in the text.
+     */
+    public static SqlFragment generateUpdate(SqlUpdate update, IdentifierQuoter quoter, Dialect dialect) {
+        var generator = new SqlGenerator(quoter, dialect);
+        var assignments = update.assignments().stream()
+                .map(a -> text(quoter.quote(a.column().name()) + " = ").plus(generator.column(a.value())))
+                .toList();
+        return text("UPDATE " + quoter.quote(update.table().name()) + " SET ")
+                .plus(join(assignments, ", "))
+                .plus(generator.where(update.where()));
     }
 
     private SqlFragment generateQuery(SqlQuery query) {

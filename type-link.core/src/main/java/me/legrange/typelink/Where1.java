@@ -29,4 +29,13 @@ public sealed interface Where1<T1> extends Limit1<T1> permits WhereLink1 {
      */
     int delete() throws QueryException;
 
+    /**
+     * Starts an update of the rows that match the {@code where} (and any {@code and}/{@code or}) so far. Use
+     * {@link From1#setAll} to update every row.
+     */
+    <V> Update1<T1> set(SelectFunction1<T1, V> column, V value);
+
+    /** Like {@link #set} with an expression over the row; see {@link Update1#setExpr}. */
+    <V> Update1<T1> setExpr(SelectFunction1<T1, V> column, SelectFunction1<T1, V> value);
+
 }

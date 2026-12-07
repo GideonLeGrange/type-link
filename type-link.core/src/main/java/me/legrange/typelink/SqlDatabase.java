@@ -4,7 +4,9 @@ import me.legrange.typelink.sql.generator.Dialect;
 import me.legrange.typelink.sql.generator.IdentifierQuoter;
 import me.legrange.typelink.sql.generator.SqlFragment;
 import me.legrange.typelink.sql.structure.SqlColumn;
+import me.legrange.typelink.sql.structure.SqlDelete;
 import me.legrange.typelink.sql.structure.SqlQuery;
+import me.legrange.typelink.sql.structure.SqlUpdate;
 import me.legrange.typelink.sql.unpack.Readers;
 
 import java.lang.reflect.InvocationTargetException;
@@ -23,6 +25,7 @@ import java.util.function.Supplier;
 
 import static me.legrange.typelink.sql.generator.SqlGenerator.generate;
 import static me.legrange.typelink.sql.generator.SqlGenerator.generateDelete;
+import static me.legrange.typelink.sql.generator.SqlGenerator.generateUpdate;
 
 public final class SqlDatabase<O> extends Database<O>{
 
@@ -197,13 +200,21 @@ public final class SqlDatabase<O> extends Database<O>{
         return readFromSql(generate(query, quoter(), dialect), query.select().columns());
     }
 
+    @Override
+    protected int executeDelete(SqlDelete delete) throws SQLException {
+        return change(generateDelete(delete, quoter(), dialect));
+    }
+
+    @Override
+    protected int executeUpdate(SqlUpdate update) throws SQLException {
+        return change(generateUpdate(update, quoter(), dialect));
+    }
+
     /**
-     * Outside a {@link #transaction} the delete runs in a transaction of its own, so it is committed whatever
+     * Outside a {@link #transaction} a change runs in a transaction of its own, so it is committed whatever
      * auto-commit state the supplier's connections arrive in. Inside one it simply joins.
      */
-    @Override
-    protected int executeDelete(SqlQuery query) throws SQLException {
-        var fragment = generateDelete(query, quoter(), dialect);
+    private int change(SqlFragment fragment) throws SQLException {
         if (transaction != null) {
             return update(fragment);
         }

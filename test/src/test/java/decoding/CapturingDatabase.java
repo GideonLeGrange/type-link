@@ -5,7 +5,9 @@ import me.legrange.typelink.TableMapper;
 import me.legrange.typelink.sql.generator.Dialect;
 import me.legrange.typelink.sql.generator.IdentifierQuoter;
 import me.legrange.typelink.sql.generator.SqlGenerator;
+import me.legrange.typelink.sql.structure.SqlDelete;
 import me.legrange.typelink.sql.structure.SqlQuery;
+import me.legrange.typelink.sql.structure.SqlUpdate;
 
 import java.util.List;
 
@@ -28,6 +30,8 @@ import java.util.List;
 final class CapturingDatabase extends Database<Record> {
 
     private SqlQuery captured;
+    private SqlDelete deleted;
+    private SqlUpdate updated;
 
     CapturingDatabase() {
         this(TableMapper.RECORD_MAPPER);
@@ -45,19 +49,49 @@ final class CapturingDatabase extends Database<Record> {
     }
 
     @Override
-    protected int executeDelete(SqlQuery query) {
-        this.captured = query;
+    protected int executeDelete(SqlDelete delete) {
+        this.deleted = delete;
         return 0;
     }
 
-    /** The {@code DELETE} generated for the query most recently built against this database. */
+    @Override
+    protected int executeUpdate(SqlUpdate update) {
+        this.updated = update;
+        return 0;
+    }
+
+    /** The {@code DELETE} generated for the delete most recently run against this database. */
     String deleteSql() {
-        return SqlGenerator.generateDelete(requireCaptured(), IdentifierQuoter.NONE, Dialect.DEFAULT).sql();
+        return SqlGenerator.generateDelete(deleted(), IdentifierQuoter.NONE, Dialect.DEFAULT).sql();
     }
 
     /** The bind parameters of that {@code DELETE}, in order. */
     List<Object> deleteParams() {
-        return SqlGenerator.generateDelete(requireCaptured(), IdentifierQuoter.NONE, Dialect.DEFAULT).params();
+        return SqlGenerator.generateDelete(deleted(), IdentifierQuoter.NONE, Dialect.DEFAULT).params();
+    }
+
+    /** The {@code UPDATE} generated for the update most recently run against this database. */
+    String updateSql() {
+        return SqlGenerator.generateUpdate(updated(), IdentifierQuoter.NONE, Dialect.DEFAULT).sql();
+    }
+
+    /** The bind parameters of that {@code UPDATE}, in order: those of the {@code SET} first, then the {@code WHERE}. */
+    List<Object> updateParams() {
+        return SqlGenerator.generateUpdate(updated(), IdentifierQuoter.NONE, Dialect.DEFAULT).params();
+    }
+
+    private SqlDelete deleted() {
+        if (deleted == null) {
+            throw new IllegalStateException("No delete was run against this database");
+        }
+        return deleted;
+    }
+
+    private SqlUpdate updated() {
+        if (updated == null) {
+            throw new IllegalStateException("No update was run against this database");
+        }
+        return updated;
     }
 
     /** The SQL generated for the query most recently built against this database. */

@@ -1,12 +1,16 @@
 package me.legrange.typelink;
 
+import me.legrange.typelink.sql.structure.SqlDelete;
 import me.legrange.typelink.sql.structure.SqlQuery;
+import me.legrange.typelink.sql.structure.SqlUpdate;
 
 import java.sql.SQLException;
 import java.util.List;
 import java.util.function.Function;
 
 import static me.legrange.typelink.sql.parser.QueryParser.parseChain;
+import static me.legrange.typelink.sql.parser.QueryParser.parseDelete;
+import static me.legrange.typelink.sql.parser.QueryParser.parseUpdate;
 import static me.legrange.typelink.sql.unpack.Unpack.unpack;
 
 public abstract class Database<O> {
@@ -64,13 +68,19 @@ public abstract class Database<O> {
         throw new UnsupportedOperationException("This database does not support transactions");
     }
 
-    /**
-     * Deletes the rows the chain selects and returns how many there were. Only the table and the {@code WHERE} of the
-     * chain count, and the arity-1 interfaces only offer this where nothing else can be in it.
-     */
-    final int delete(SelectionLink link) {
+    /** Deletes the rows the chain's {@code WHERE} matches and returns how many there were. */
+    final int delete(Link chain) {
         try {
-            return executeDelete(parseChain(link, mapper));
+            return executeDelete(parseDelete(chain, mapper));
+        } catch (SQLException e) {
+            throw new QueryException(e.getMessage(), e);
+        }
+    }
+
+    /** Changes the rows the chain's {@code WHERE} matches as its assignments say, and returns how many there were. */
+    final int update(Link chain) {
+        try {
+            return executeUpdate(parseUpdate(chain, mapper));
         } catch (SQLException e) {
             throw new QueryException(e.getMessage(), e);
         }
@@ -101,13 +111,23 @@ public abstract class Database<O> {
     protected abstract List<List<?>> query(SqlQuery query) throws SQLException;
 
     /**
-     * Runs a {@code DELETE} for the table and {@code WHERE} of {@code query}.
+     * Runs a {@code DELETE}.
      *
      * @return the number of rows deleted
      * @throws UnsupportedOperationException if this database does not talk to a real connection
      */
-    protected int executeDelete(SqlQuery query) throws SQLException {
+    protected int executeDelete(SqlDelete delete) throws SQLException {
         throw new UnsupportedOperationException("This database does not support delete");
+    }
+
+    /**
+     * Runs an {@code UPDATE}.
+     *
+     * @return the number of rows changed
+     * @throws UnsupportedOperationException if this database does not talk to a real connection
+     */
+    protected int executeUpdate(SqlUpdate update) throws SQLException {
+        throw new UnsupportedOperationException("This database does not support update");
     }
 
     protected final TableMapper<O> mapper() {
