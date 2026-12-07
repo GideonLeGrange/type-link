@@ -231,7 +231,7 @@ public final class SqlDatabase<O> extends Database<O>{
     }
 
     @Override
-    protected Object executeInsertGenerating(SqlInsert insert, SqlTableColumn generated) throws SQLException {
+    protected Object executeInsertWithKey(SqlInsert insert, SqlTableColumn generated) throws SQLException {
         var fragment = generateInsert(insert, quoter(), dialect);
         return write(db -> db.insertReadingKey(fragment, generated));
     }

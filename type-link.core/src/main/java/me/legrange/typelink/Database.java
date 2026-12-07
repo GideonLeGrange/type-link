@@ -76,7 +76,7 @@ public abstract class Database<O> {
 
     /**
      * Inserts one row, writing every column the mapper knows for its class, and returns the number of rows inserted
-     * (1). Use {@link #insertGenerating} when the database makes a column's value, such as an auto-increment key.
+     * (1). Use {@link #insertWithKey} when the database makes a column's value, such as an auto-increment key.
      *
      * <p>Outside a {@link #transaction} it runs in a transaction of its own, so it is committed whatever auto-commit
      * state the connection arrives in.
@@ -107,7 +107,7 @@ public abstract class Database<O> {
      * the row as it now is, with the generated value filled in.
      *
      * <pre>{@code
-     * var saved = db.insertGenerating(new Invoice(null, clientId, dueDate), Invoice::id);
+     * var saved = db.insertWithKey(new Invoice(null, clientId, dueDate), Invoice::id);
      * saved.id();   // the key the database chose
      * }</pre>
      *
@@ -117,11 +117,11 @@ public abstract class Database<O> {
      *
      * @param generated a method reference naming the generated column
      */
-    public final <T extends O, K> T insertGenerating(T row, SelectFunction1<T, K> generated) {
+    public final <T extends O, K> T insertWithKey(T row, SelectFunction1<T, K> generated) {
         @SuppressWarnings("unchecked") var type = (Class<? extends O>) row.getClass();
         var column = parseColumn(generated, type, mapper);
         try {
-            var key = executeInsertGenerating(parseInsert((O) row, mapper, column.name()), column);
+            var key = executeInsertWithKey(parseInsert((O) row, mapper, column.name()), column);
             var values = new LinkedHashMap<String, Object>();
             // assemble() expects what a result set holds, in which an enum is its name
             mapper.disassemble((O) row).forEach((name, value) -> values.put(name, value instanceof Enum<?> e ? e.name() : value));
@@ -191,7 +191,7 @@ public abstract class Database<O> {
      *
      * @throws UnsupportedOperationException if this database does not talk to a real connection
      */
-    protected Object executeInsertGenerating(SqlInsert insert, SqlTableColumn generated) throws SQLException {
+    protected Object executeInsertWithKey(SqlInsert insert, SqlTableColumn generated) throws SQLException {
         throw new UnsupportedOperationException("This database does not support insert");
     }
 

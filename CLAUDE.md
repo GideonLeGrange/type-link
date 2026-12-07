@@ -91,7 +91,7 @@ db.from(Invoice.class)
   - `where(...).set(Invoice::status, "PAID").setExpr(Invoice::total, i -> i.total() * 2).update()` returns the row
     count. `set` binds a plain value (`null` sets `NULL`); `setExpr` decodes a lambda over the row. `From1.setAll` /
     `setAllExpr` update every row. `Update1` has no way back to `list()`. A column assigned twice is refused.
-  - `db.insert(row)`, `db.insertAll(rows)` (one JDBC batch) and `db.insertGenerating(row, Invoice::id)`, which leaves
+  - `db.insert(row)`, `db.insertAll(rows)` (one JDBC batch) and `db.insertWithKey(row, Invoice::id)`, which leaves
     the column out, reads it back through JDBC generated keys and returns a **new** row (rows are usually immutable)
     built by `TableMapper.assemble`. One generated column per insert.
   - Outside `transaction()` every write runs in a transaction of its own, so it is committed whatever auto-commit
@@ -214,7 +214,7 @@ db.from(Invoice.class)
   a non-closing proxy. A query built from the outer `db` inside the callback borrows its own connection and is
   **outside** the transaction.
 - **Writes are single-table and portable-subset only.** No upsert, no `RETURNING`, no multi-table `UPDATE`/`DELETE`, no
-  `INSERT ... DEFAULT VALUES` (a table whose every column is generated is refused). `insertGenerating` relies on
+  `INSERT ... DEFAULT VALUES` (a table whose every column is generated is refused). `insertWithKey` relies on
   JDBC generated keys, read by position when the result has one column (H2, MariaDB) and by name when it has several
   (PostgreSQL returns every column).
 - **One SQL dialect so far.**

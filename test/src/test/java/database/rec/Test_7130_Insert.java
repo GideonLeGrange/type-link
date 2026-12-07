@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * {@code insert}, {@code insertAll} and {@code insertGenerating}, on every database the suite runs on. The tables are
+ * {@code insert}, {@code insertAll} and {@code insertWithKey}, on every database the suite runs on. The tables are
  * rebuilt before every test; their key column is the one piece of DDL that differs between databases.
  */
 @SuppressWarnings("NewClassNamingConvention")
@@ -108,9 +108,9 @@ public final class Test_7130_Insert extends DatabaseTest {
     }
 
     @TestTemplate
-    public void insertGeneratingReturnsTheRowWithTheKeyTheDatabaseChose(TestDatabase db) {
-        var first = sql(db).insertGenerating(new Part(null, "gear", 5, Kind.LARGE), Part::id);
-        var second = sql(db).insertGenerating(new Part(null, "cog", null, Kind.SMALL), Part::id);
+    public void insertWithKeyReturnsTheRowWithTheKeyTheDatabaseChose(TestDatabase db) {
+        var first = sql(db).insertWithKey(new Part(null, "gear", 5, Kind.LARGE), Part::id);
+        var second = sql(db).insertWithKey(new Part(null, "cog", null, Kind.SMALL), Part::id);
 
         assertThat(first.id()).isNotNull();
         assertThat(second.id()).isGreaterThan(first.id());
@@ -120,7 +120,7 @@ public final class Test_7130_Insert extends DatabaseTest {
 
     @TestTemplate
     public void theValueGivenForAGeneratedColumnIsIgnored(TestDatabase db) {
-        var saved = sql(db).insertGenerating(new Part(999, "gear", 1, Kind.SMALL), Part::id);
+        var saved = sql(db).insertWithKey(new Part(999, "gear", 1, Kind.SMALL), Part::id);
         assertThat(saved.id()).isNotEqualTo(999);
     }
 
@@ -128,7 +128,7 @@ public final class Test_7130_Insert extends DatabaseTest {
     public void anInsertOutsideATransactionIsCommittedEvenWhenConnectionsArriveWithAutoCommitOff(TestDatabase db) {
         var manual = withoutAutoCommit(db);
         manual.insert(new Part(1001, "kept", 1, Kind.SMALL));
-        manual.insertGenerating(new Part(null, "kept too", 1, Kind.SMALL), Part::id);
+        manual.insertWithKey(new Part(null, "kept too", 1, Kind.SMALL), Part::id);
         assertThat(parts(db)).extracting(Part::name).containsExactlyInAnyOrder("kept", "kept too");
     }
 
@@ -136,7 +136,7 @@ public final class Test_7130_Insert extends DatabaseTest {
     public void anInsertInsideATransactionIsRolledBackWithIt(TestDatabase db) {
         assertThatThrownBy(() -> sql(db).transaction(tx -> {
             tx.insert(new Part(1001, "gone", 1, Kind.SMALL));
-            var saved = tx.insertGenerating(new Part(null, "gone too", 1, Kind.SMALL), Part::id);
+            var saved = tx.insertWithKey(new Part(null, "gone too", 1, Kind.SMALL), Part::id);
             assertThat(tx.from(Part.class).list()).hasSize(2).contains(saved);
             throw new IllegalStateException("abort");
         })).isInstanceOf(IllegalStateException.class);
@@ -146,7 +146,7 @@ public final class Test_7130_Insert extends DatabaseTest {
     @TestTemplate
     public void insertsUpdatesAndDeletesShareATransaction(TestDatabase db) {
         sql(db).transaction(tx -> {
-            var saved = tx.insertGenerating(new Part(null, "gear", 1, Kind.SMALL), Part::id);
+            var saved = tx.insertWithKey(new Part(null, "gear", 1, Kind.SMALL), Part::id);
             tx.insert(new Part(1050, "cog", 1, Kind.SMALL));
             tx.from(Part.class).where(p -> p.id() == saved.id()).set(Part::qty, 9).update();
             tx.from(Part.class).where(p -> p.id() == 1050).delete();
@@ -169,7 +169,7 @@ public final class Test_7130_Insert extends DatabaseTest {
         }, new BeanMapper<>(Base.class));
         var bolt = new Bolt();
         bolt.setName("hex");
-        var saved = beans.insertGenerating(bolt, Bolt::getId);
+        var saved = beans.insertWithKey(bolt, Bolt::getId);
 
         assertThat(saved.getId()).isNotNull();
         assertThat(saved.getName()).isEqualTo("hex");
