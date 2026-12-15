@@ -15,12 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * {@code getEpochSecond()} and {@code toEpochMilli()} of a time column give on the database what they give in Java of
- * the value read back. The column has no time zone, so this rests on the session's zone being the JVM's: run the suite
- * with {@code -Duser.timezone=...} set to a zone other than UTC (and one with daylight saving) to check it.
- *
- * <p>The values avoid the hour a daylight-saving zone repeats in autumn: a column without a zone cannot tell its two
- * halves apart, so the value read back is not the one written there, whatever SQL does. They also stay between 1970 and
- * 2038, where MariaDB's {@code UNIX_TIMESTAMP} works.
+ * the value read back. Values are stored as UTC wall-clock time, so neither the JVM's zone nor the session's takes part;
+ * {@link Test_7240_InstantZone} checks that against rows written outside type-link, and before 1970.
  */
 @SuppressWarnings("NewClassNamingConvention")
 public final class Test_7210_EpochTime extends DatabaseTest {

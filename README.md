@@ -28,7 +28,7 @@ compile. There is no mapping file to keep in step, and no string to get wrong at
 <dependency>
     <groupId>me.legrange.typelink</groupId>
     <artifactId>type-link.core</artifactId>
-    <version>2.1.0</version>
+    <version>2.2.0</version>
 </dependency>
 ```
 
@@ -153,10 +153,11 @@ of them. Where it differs, it comes from a `Dialect`:
 | | `Dialect.H2` | `Dialect.MARIADB` (also MySQL) | `Dialect.POSTGRESQL` | `Dialect.DEFAULT` |
 |---|---|---|---|---|
 | `int`/`long` division | `a / b` | `a DIV b` | `a / b` | `a / b` |
-| `getEpochSecond()` | `EXTRACT(EPOCH FROM CAST(t AS TIMESTAMP WITH TIME ZONE))` | `UNIX_TIMESTAMP(t)` | `EXTRACT(EPOCH FROM CAST(t AS TIMESTAMPTZ))` | refused |
+| `getEpochSecond()` | `EXTRACT(EPOCH FROM t)` | `TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', t)` | `EXTRACT(EPOCH FROM t)` | refused |
 | `FULL OUTER JOIN` | yes | refused | yes | yes |
 
-(The epoch expressions are rounded down and cast to `BIGINT`, as Java rounds them.)
+(The epoch expressions are rounded down, as Java rounds them, and corrected by the instant zone's offset; see
+below.)
 
 A database built without `.dialect(...)` asks the JDBC driver which product it is, the first time
 it needs to know, and uses the matching dialect. For any other product it uses `Dialect.DEFAULT`,
@@ -168,21 +169,27 @@ DatabaseBuilder.of(Record.class).connection(...).mapper(...).dialect(Dialect.MAR
 
 To support another database, implement `Dialect` and override only what differs.
 
-**Time zones.** type-link binds an `Instant` as `Timestamp.from(instant)` and reads it back the
-same way, so a column without a time zone (`DATETIME`, `TIMESTAMP WITHOUT TIME ZONE`) holds the
-wall-clock time in the JVM's default zone. `getEpochSecond()` reads the column in the database
-session's time zone. The two agree when **the session's time zone is the JVM's**:
+**Time zones.** type-link stores an `Instant` (and a `java.util.Date`) in a column without a time
+zone - MariaDB and MySQL `DATETIME`, H2 and PostgreSQL `TIMESTAMP [WITHOUT TIME ZONE]` - as its
+wall-clock time in **UTC**. It binds values that way, reads them back that way, and counts
+`getEpochSecond()` and `toEpochMilli()` that way, so the JVM's time zone and the database
+session's play no part. Data written on a machine in one zone reads the same on a machine in
+another, and agrees with anything else that stores instants as UTC.
 
-- PostgreSQL: the JDBC driver sets the session zone to the JVM's when it connects.
-- H2: the session zone is the JVM's.
-- MariaDB and MySQL: the session keeps the server's zone unless the driver is told otherwise. Add
-  `forceConnectionTimeZoneToSession=true` to the JDBC URL (MariaDB Connector/J 3.x and MySQL
-  Connector/J 8.x), or run the server and the JVM in the same zone (UTC on both, typically).
+To keep instants in another fixed zone, name its offset:
 
-Two limits follow from the column having no zone. In the hour a daylight-saving zone repeats each
-autumn, a stored time cannot say which of the two it was; that is as true of reading it back as of
-`getEpochSecond()`. And on MariaDB, `UNIX_TIMESTAMP` is `NULL` before 1970 and after its upper
-limit (2038 before MariaDB 11.5).
+```java
+DatabaseBuilder.of(Record.class).connection(...).mapper(...).instantZone(ZoneOffset.ofHours(2)).build();
+```
+
+It is an offset, not a region such as `Europe/Paris`: with summer time, an hour each autumn would
+stand for two instants, and counting epoch seconds in SQL would need the database's time-zone
+tables.
+
+A column *with* a time zone (MariaDB `TIMESTAMP`, PostgreSQL `TIMESTAMPTZ`) converts values
+through the session's zone on the way in and out. type-link does not set the session's zone, so
+keep instants in zone-less columns, or keep the session in the instant zone. A `java.sql.Timestamp`
+you pass yourself keeps JDBC's meaning, its wall-clock time in the JVM's zone.
 
 **Grouping by a computed value.** Every value is bound as a parameter. PostgreSQL does not treat
 `(x - $1) / $2` in the select list and `(x - $3) / $4` in the `GROUP BY` as the same expression.
@@ -193,6 +200,20 @@ the select list (`AS tl_1`), then groups and orders by that name. Avoid columns 
 **Seeing the SQL.** Each statement and its bound values are logged through `System.Logger` at
 `DEBUG`, under the logger name `me.legrange.typelink.SqlDatabase`. With plain java.util.logging,
 set that logger to `FINE`. With SLF4J or Log4j bridging `System.Logger`, set it to `DEBUG`.
+
+## Changes in 2.2
+
+- **Instants are stored as UTC wall-clock time.** An `Instant` or `java.util.Date` is bound, read
+  back and counted (`getEpochSecond()`, `toEpochMilli()`) as its wall-clock time in UTC, or in the
+  zone given to the new `instantZone(ZoneOffset)`. In 2.1 binding and reading used the JVM's
+  default zone and epoch counts the session's, so the three agreed only when both zones matched,
+  and stored data meant different instants on machines in different zones. Data that 2.1 wrote
+  from a JVM not on UTC is shifted by that zone's offset; build with
+  `instantZone(...)` set to that zone's offset to keep reading it (exactly so only if the zone has
+  no summer time).
+- **MariaDB's epoch counts work before 1970**, where `UNIX_TIMESTAMP` gave `NULL`.
+- The MariaDB driver setting `forceConnectionTimeZoneToSession=true`, which 2.1 needed, is no
+  longer needed.
 
 ## Changes in 2.1
 
@@ -277,7 +298,7 @@ The Maven plugin finds them at build time instead:
 <plugin>
     <groupId>me.legrange.typelink</groupId>
     <artifactId>type-link.plugins</artifactId>
-    <version>2.1.0</version>
+    <version>2.2.0</version>
     <executions>
         <execution><goals><goal>validate-queries</goal></goals></execution>
     </executions>

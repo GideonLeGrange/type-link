@@ -42,8 +42,8 @@ public interface Dialect {
     Dialect H2 = new Dialect() {
         @Override
         public String epochTime(String operand, SqlEpochTime.Unit unit) {
-            // The cast reads a zone-less TIMESTAMP in the session time zone, which H2 takes from the JVM.
-            return epochFromSeconds("EXTRACT(EPOCH FROM CAST(" + operand + " AS TIMESTAMP WITH TIME ZONE))", unit);
+            // EXTRACT(EPOCH ...) of a zone-less TIMESTAMP counts its wall-clock time as UTC, whatever the session's zone.
+            return epochFromSeconds("EXTRACT(EPOCH FROM " + operand + ")", unit);
         }
 
         @Override
@@ -56,9 +56,9 @@ public interface Dialect {
     Dialect POSTGRESQL = new Dialect() {
         @Override
         public String epochTime(String operand, SqlEpochTime.Unit unit) {
-            // The cast reads a TIMESTAMP WITHOUT TIME ZONE in the session time zone, which the JDBC driver sets to the
-            // JVM's when it connects. Of a TIMESTAMPTZ it changes nothing.
-            return epochFromSeconds("EXTRACT(EPOCH FROM CAST(" + operand + " AS TIMESTAMPTZ))", unit);
+            // EXTRACT(EPOCH ...) of a TIMESTAMP WITHOUT TIME ZONE counts its wall-clock time as UTC, whatever the
+            // session's zone.
+            return epochFromSeconds("EXTRACT(EPOCH FROM " + operand + ")", unit);
         }
 
         @Override
@@ -82,11 +82,13 @@ public interface Dialect {
 
         @Override
         public String epochTime(String operand, SqlEpochTime.Unit unit) {
-            // UNIX_TIMESTAMP reads a DATETIME in the session time zone. It is NULL before 1970, rather than a wrong
-            // number, and it is a DECIMAL when the column has fractions of a second, so it is floored as Java does.
+            // TIMESTAMPDIFF between two DATETIMEs is wall-clock arithmetic, with no time zone involved. UNIX_TIMESTAMP,
+            // used up to 2.1, read the column in the session's zone and was NULL before 1970. TIMESTAMPDIFF truncates
+            // toward zero, so the count is taken in microseconds and floored, which rounds down before 1970 as Java does.
+            var micros = "TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', " + operand + ")";
             return switch (unit) {
-                case SECONDS -> "FLOOR(UNIX_TIMESTAMP(" + operand + "))";
-                case MILLISECONDS -> "FLOOR(UNIX_TIMESTAMP(" + operand + ") * 1000)";
+                case SECONDS -> "FLOOR(" + micros + " / 1000000)";
+                case MILLISECONDS -> "FLOOR(" + micros + " / 1000)";
             };
         }
 
@@ -141,13 +143,15 @@ public interface Dialect {
     }
 
     /**
-     * An expression of SQL type {@code BIGINT} for the seconds or milliseconds since 1970-01-01T00:00:00Z of the time
-     * in {@code operand}, rounded down as {@code Instant.getEpochSecond()} and {@code Instant.toEpochMilli()} are.
+     * An integer expression for the seconds or milliseconds from the wall-clock time {@code 1970-01-01 00:00:00} to the
+     * wall-clock time in {@code operand}, rounded down as {@code Instant.getEpochSecond()} and
+     * {@code Instant.toEpochMilli()} are. The operand is a zone-less timestamp, and the count must not depend on any
+     * time zone - not the session's, not the server's: it is the count as if the wall-clock time were UTC.
      *
-     * <p>type-link binds an {@code Instant} as {@code Timestamp.from(instant)}, which a column without a time zone
-     * stores as the wall-clock time in the JVM's default zone, and reads it back the same way. The expression must read
-     * the column in the database session's time zone, so that the count is right whenever the session's zone is the
-     * JVM's.
+     * <p>type-link stores an {@code Instant} as its wall-clock time in the database's instant zone
+     * ({@code DatabaseBuilder.instantZone}, UTC by default) and corrects this count by that zone's offset itself, so a
+     * dialect never sees a zone. Up to 2.1 the expression read the column in the session's zone, which only agreed with
+     * how the value was bound when the session's zone happened to be the JVM's.
      *
      * @param operand the SQL of the time, which must appear exactly once in the result
      * @throws SqlGenerateException when the dialect has no such expression, as {@link #DEFAULT} has not

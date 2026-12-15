@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.LocalTime;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
@@ -34,10 +35,13 @@ public final class SqlGenerator {
 
     private final IdentifierQuoter quoter;
     private final Dialect dialect;
+    /** The zone whose wall-clock time an {@code Instant} is stored as; see {@link #epochTime}. */
+    private final ZoneOffset instantZone;
 
-    private SqlGenerator(IdentifierQuoter quoter, Dialect dialect) {
+    private SqlGenerator(IdentifierQuoter quoter, Dialect dialect, ZoneOffset instantZone) {
         this.quoter = quoter;
         this.dialect = dialect;
+        this.instantZone = instantZone;
     }
 
     /** Generates SQL with identifiers exactly as the mapper reported them. */
@@ -52,7 +56,12 @@ public final class SqlGenerator {
 
     /** Generates SQL with every name passed through the quoter and the database-specific parts taken from the dialect. */
     public static SqlFragment generate(SqlQuery query, IdentifierQuoter quoter, Dialect dialect) {
-        return new SqlGenerator(quoter, dialect).generateQuery(query);
+        return generate(query, quoter, dialect, ZoneOffset.UTC);
+    }
+
+    /** As {@link #generate(SqlQuery, IdentifierQuoter, Dialect)}, for instants stored as wall-clock time in {@code instantZone}. */
+    public static SqlFragment generate(SqlQuery query, IdentifierQuoter quoter, Dialect dialect, ZoneOffset instantZone) {
+        return new SqlGenerator(quoter, dialect, instantZone).generateQuery(query);
     }
 
     /**
@@ -63,7 +72,12 @@ public final class SqlGenerator {
      * reference to the row being deleted working.
      */
     public static SqlFragment generateDelete(SqlDelete delete, IdentifierQuoter quoter, Dialect dialect) {
-        var generator = new SqlGenerator(quoter, dialect);
+        return generateDelete(delete, quoter, dialect, ZoneOffset.UTC);
+    }
+
+    public static SqlFragment generateDelete(SqlDelete delete, IdentifierQuoter quoter, Dialect dialect,
+                                             ZoneOffset instantZone) {
+        var generator = new SqlGenerator(quoter, dialect, instantZone);
         return text("DELETE FROM " + quoter.quote(delete.table().name())).plus(generator.where(delete.where()));
     }
 
@@ -72,7 +86,12 @@ public final class SqlGenerator {
      * written, so the statement does not depend on the table's column order.
      */
     public static SqlFragment generateInsert(SqlInsert insert, IdentifierQuoter quoter, Dialect dialect) {
-        var generator = new SqlGenerator(quoter, dialect);
+        return generateInsert(insert, quoter, dialect, ZoneOffset.UTC);
+    }
+
+    public static SqlFragment generateInsert(SqlInsert insert, IdentifierQuoter quoter, Dialect dialect,
+                                             ZoneOffset instantZone) {
+        var generator = new SqlGenerator(quoter, dialect, instantZone);
         var names = insert.assignments().stream().map(a -> quoter.quote(a.column().name())).collect(Collectors.joining(", "));
         var values = insert.assignments().stream().map(a -> generator.column(a.value())).toList();
         return text("INSERT INTO " + quoter.quote(insert.table().name()) + " (" + names + ") VALUES (")
@@ -89,7 +108,12 @@ public final class SqlGenerator {
      * bound values of the {@code SET} come before those of the {@code WHERE}, as they appear in the text.
      */
     public static SqlFragment generateUpdate(SqlUpdate update, IdentifierQuoter quoter, Dialect dialect) {
-        var generator = new SqlGenerator(quoter, dialect);
+        return generateUpdate(update, quoter, dialect, ZoneOffset.UTC);
+    }
+
+    public static SqlFragment generateUpdate(SqlUpdate update, IdentifierQuoter quoter, Dialect dialect,
+                                             ZoneOffset instantZone) {
+        var generator = new SqlGenerator(quoter, dialect, instantZone);
         var assignments = update.assignments().stream()
                 .map(a -> text(quoter.quote(a.column().name()) + " = ").plus(generator.column(a.value())))
                 .toList();
@@ -194,8 +218,26 @@ public final class SqlGenerator {
      * The dialect's expression for an epoch count, around the operand. The dialect deals in text, but the operand is a
      * fragment that may carry bound values, so the dialect is handed a marker in its place and the text either side of
      * the marker is kept.
+     *
+     * <p>The dialect counts from the operand's wall-clock time as if it were UTC. The column holds the wall-clock time
+     * in the instant zone, which is {@code offset} seconds ahead of UTC, so the offset is taken off the count. A zone
+     * offset is a whole number of seconds, so this keeps the dialect's rounding down. It is written as a literal, like
+     * a {@code LIMIT}: it is an integer of type-link's own, and a bound value would stop PostgreSQL seeing the
+     * expression in a {@code GROUP BY} as the one in the select list.
      */
     private SqlFragment epochTime(SqlEpochTime epochTime) {
+        var count = dialectEpochTime(epochTime);
+        long offset = instantZone.getTotalSeconds();
+        if (epochTime.unit() == SqlEpochTime.Unit.MILLISECONDS) {
+            offset *= 1000;
+        }
+        if (offset == 0) {
+            return count;
+        }
+        return text("(").plus(count).plus(text((offset > 0 ? " - " : " + ") + Math.abs(offset) + ")"));
+    }
+
+    private SqlFragment dialectEpochTime(SqlEpochTime epochTime) {
         var marker = "\u0000operand\u0000";
         var sql = dialect.epochTime(marker, epochTime.unit());
         var at = sql.indexOf(marker);

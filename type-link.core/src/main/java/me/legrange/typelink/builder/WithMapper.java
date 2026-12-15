@@ -7,6 +7,8 @@ import me.legrange.typelink.TableMapper;
 import me.legrange.typelink.sql.generator.Dialect;
 
 import java.sql.Connection;
+import java.time.ZoneOffset;
+import java.util.Objects;
 import java.util.function.Supplier;
 
 public final class WithMapper<O> {
@@ -15,17 +17,19 @@ public final class WithMapper<O> {
     private final Supplier<Connection> connectionSupplier;
     private final IdentifierMode identifierMode;
     private final Dialect dialect;
+    private final ZoneOffset instantZone;
 
     WithMapper(Supplier<Connection> connectionSupplier, TableMapper<O> mapper) {
-        this(connectionSupplier, mapper, IdentifierMode.AUTO, null);
+        this(connectionSupplier, mapper, IdentifierMode.AUTO, null, ZoneOffset.UTC);
     }
 
     private WithMapper(Supplier<Connection> connectionSupplier, TableMapper<O> mapper, IdentifierMode identifierMode,
-                       Dialect dialect) {
+                       Dialect dialect, ZoneOffset instantZone) {
         this.connectionSupplier = connectionSupplier;
         this.mapper = mapper;
         this.identifierMode = identifierMode;
         this.dialect = dialect;
+        this.instantZone = instantZone;
     }
 
     /**
@@ -34,7 +38,7 @@ public final class WithMapper<O> {
      * words.
      */
     public WithMapper<O> identifiers(IdentifierMode mode) {
-        return new WithMapper<>(connectionSupplier, mapper, mode, dialect);
+        return new WithMapper<>(connectionSupplier, mapper, mode, dialect, instantZone);
     }
 
     /**
@@ -44,7 +48,22 @@ public final class WithMapper<O> {
      * other database. Name {@code Dialect.DEFAULT} here to keep the SQL type-link wrote before 2.1.
      */
     public WithMapper<O> dialect(Dialect dialect) {
-        return new WithMapper<>(connectionSupplier, mapper, identifierMode, dialect);
+        return new WithMapper<>(connectionSupplier, mapper, identifierMode, dialect, instantZone);
+    }
+
+    /**
+     * The zone whose wall-clock time an {@code Instant} (or {@code java.util.Date}) is stored as, in a column without a
+     * time zone: MariaDB and MySQL {@code DATETIME}, H2 and PostgreSQL {@code TIMESTAMP [WITHOUT TIME ZONE]}. Values
+     * are bound and read back in this zone, and {@code getEpochSecond()} and {@code toEpochMilli()} are counted in it,
+     * so none of them depends on the JVM's zone or the database session's. The default is {@link ZoneOffset#UTC}.
+     *
+     * <p>It is an offset rather than a region such as {@code Europe/Paris}: with summer time, one wall-clock hour a
+     * year would stand for two instants, and counting epoch seconds in SQL would need the database's time-zone tables.
+     *
+     * <p>Up to 2.1 the JVM's default zone was used for binding and reading, and the session's for epoch counts.
+     */
+    public WithMapper<O> instantZone(ZoneOffset zone) {
+        return new WithMapper<>(connectionSupplier, mapper, identifierMode, dialect, Objects.requireNonNull(zone, "zone"));
     }
 
     /** Shorthand for {@code identifiers(IdentifierMode.ALWAYS)}. */
@@ -53,6 +72,6 @@ public final class WithMapper<O> {
     }
 
     public Database<O> build() {
-        return new SqlDatabase<>(connectionSupplier, mapper, identifierMode, dialect);
+        return new SqlDatabase<>(connectionSupplier, mapper, identifierMode, dialect, instantZone);
     }
 }

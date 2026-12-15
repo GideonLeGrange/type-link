@@ -7,6 +7,7 @@ import me.legrange.typelink.sql.generator.SqlGenerator;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -17,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code Instant.getEpochSecond()} and {@code toEpochMilli()} of a column become a {@code BIGINT} expression that the
  * dialect writes, so a time can take part in arithmetic: grouping rows into time buckets, say. The default dialect has
  * no portable way to write it and refuses. Of a captured {@code Instant} the count is taken in Java and bound.
+ * The dialects' SQL is zone-free; the instant zone's offset is applied by the generator.
  */
 class Test_5130_EpochTime {
 
@@ -25,7 +27,7 @@ class Test_5130_EpochTime {
 
     private static String projection(CapturingDatabase db, Dialect dialect) {
         var sql = SqlGenerator.generate(db.captured(), IdentifierQuoter.NONE, dialect).sql();
-        return sql.substring("SELECT ".length(), sql.indexOf(" FROM Sample"));
+        return sql.substring("SELECT ".length(), sql.lastIndexOf(" FROM Sample"));
     }
 
     @Test
@@ -33,9 +35,9 @@ class Test_5130_EpochTime {
         var db = new CapturingDatabase();
         db.from(Sample.class).list(s -> s.time().getEpochSecond());
 
-        assertEquals("FLOOR(UNIX_TIMESTAMP(Sample.time))", projection(db, Dialect.MARIADB));
-        assertEquals("CAST(FLOOR(EXTRACT(EPOCH FROM CAST(Sample.time AS TIMESTAMPTZ))) AS BIGINT)", projection(db, Dialect.POSTGRESQL));
-        assertEquals("CAST(FLOOR(EXTRACT(EPOCH FROM CAST(Sample.time AS TIMESTAMP WITH TIME ZONE))) AS BIGINT)", projection(db, Dialect.H2));
+        assertEquals("FLOOR(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', Sample.time) / 1000000)", projection(db, Dialect.MARIADB));
+        assertEquals("CAST(FLOOR(EXTRACT(EPOCH FROM Sample.time)) AS BIGINT)", projection(db, Dialect.POSTGRESQL));
+        assertEquals("CAST(FLOOR(EXTRACT(EPOCH FROM Sample.time)) AS BIGINT)", projection(db, Dialect.H2));
     }
 
     @Test
@@ -43,8 +45,8 @@ class Test_5130_EpochTime {
         var db = new CapturingDatabase();
         db.from(Sample.class).list(s -> s.time().toEpochMilli());
 
-        assertEquals("FLOOR(UNIX_TIMESTAMP(Sample.time) * 1000)", projection(db, Dialect.MARIADB));
-        assertEquals("CAST(FLOOR(EXTRACT(EPOCH FROM CAST(Sample.time AS TIMESTAMPTZ)) * 1000) AS BIGINT)", projection(db, Dialect.POSTGRESQL));
+        assertEquals("FLOOR(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', Sample.time) / 1000)", projection(db, Dialect.MARIADB));
+        assertEquals("CAST(FLOOR(EXTRACT(EPOCH FROM Sample.time) * 1000) AS BIGINT)", projection(db, Dialect.POSTGRESQL));
     }
 
     @Test
@@ -65,7 +67,7 @@ class Test_5130_EpochTime {
 
         var sql = SqlGenerator.generate(db.captured(), IdentifierQuoter.NONE, Dialect.MARIADB);
         // grouped by the select column's alias: see Test_5110_ArithmeticGrouping.aGroupingWithBoundValuesNamesTheSelectColumn
-        assertEquals("SELECT (FLOOR(UNIX_TIMESTAMP(Sample.time)) - ?) DIV ? AS tl_1 FROM Sample GROUP BY tl_1", sql.sql());
+        assertEquals("SELECT (FLOOR(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', Sample.time) / 1000000) - ?) DIV ? AS tl_1 FROM Sample GROUP BY tl_1", sql.sql());
         assertEquals(List.of(from, bucket), sql.params());
     }
 
@@ -75,7 +77,7 @@ class Test_5130_EpochTime {
         db.from(Sample.class).where(s -> s.time().getEpochSecond() > 100L).list();
 
         assertTrue(SqlGenerator.generate(db.captured(), IdentifierQuoter.NONE, Dialect.POSTGRESQL).sql()
-                .endsWith(" WHERE CAST(FLOOR(EXTRACT(EPOCH FROM CAST(Sample.time AS TIMESTAMPTZ))) AS BIGINT) > ?"));
+                .endsWith(" WHERE CAST(FLOOR(EXTRACT(EPOCH FROM Sample.time)) AS BIGINT) > ?"));
     }
 
     @Test
@@ -132,5 +134,33 @@ class Test_5130_EpochTime {
         db.from(Sample.class).where(s -> s.time().isAfter(start)).list();
 
         assertTrue(db.sql().endsWith(" WHERE Sample.time > ?"), db.sql());
+    }
+
+    /**
+     * The dialects count as if the stored wall-clock time were UTC. When instants are stored in another zone, the
+     * generator takes that zone's offset off the count, as a literal; in UTC it adds nothing.
+     */
+    @Test
+    void anInstantZoneAheadOfUtcIsTakenOffTheCount() {
+        var db = new CapturingDatabase();
+        db.from(Sample.class).list(s -> s.time().getEpochSecond());
+        var sql = SqlGenerator.generate(db.captured(), IdentifierQuoter.NONE, Dialect.POSTGRESQL, ZoneOffset.ofHoursMinutes(5, 30)).sql();
+        assertEquals("SELECT (CAST(FLOOR(EXTRACT(EPOCH FROM Sample.time)) AS BIGINT) - 19800) FROM Sample", sql);
+    }
+
+    @Test
+    void anInstantZoneBehindUtcIsAddedToTheCountInMillis() {
+        var db = new CapturingDatabase();
+        db.from(Sample.class).list(s -> s.time().toEpochMilli());
+        var sql = SqlGenerator.generate(db.captured(), IdentifierQuoter.NONE, Dialect.MARIADB, ZoneOffset.ofHours(-5)).sql();
+        assertEquals("SELECT (FLOOR(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', Sample.time) / 1000) + 18000000) FROM Sample", sql);
+    }
+
+    @Test
+    void utcAddsNothing() {
+        var db = new CapturingDatabase();
+        db.from(Sample.class).list(s -> s.time().getEpochSecond());
+        assertEquals(SqlGenerator.generate(db.captured(), IdentifierQuoter.NONE, Dialect.H2).sql(),
+                SqlGenerator.generate(db.captured(), IdentifierQuoter.NONE, Dialect.H2, ZoneOffset.UTC).sql());
     }
 }

@@ -26,10 +26,17 @@ public final class TestContainerDatabase implements TestDatabase {
 
     private HikariDataSource getDataSource() {
         var config = new HikariConfig();
-        // forceConnectionTimeZoneToSession makes the MariaDB driver set the session time zone to the JVM's, which is
-        // the zone it binds and reads times in. Without it the session keeps the server's zone, and SQL that reads a
-        // DATETIME as a point in time (getEpochSecond) is out by the difference. PostgreSQL's driver does this anyway.
-        config.setJdbcUrl(container.getJdbcUrl() + "?useSSL=false&serverTimezone=UTC&forceConnectionTimeZoneToSession=true");
+        // No time-zone settings: type-link binds and reads instants as zone-less wall-clock time in its instant zone
+        // and counts epoch seconds without the session's zone, so the session may be in any zone. Up to 2.1 this URL
+        // carried forceConnectionTimeZoneToSession=true, to make the MariaDB session's zone the JVM's.
+        config.setJdbcUrl(container.getJdbcUrl() + (container.getJdbcUrl().contains("?") ? "&" : "?") + "useSSL=false");
+        // The session is put in a zone that is neither UTC (the instant zone and the servers' zone) nor any JVM zone the
+        // suite runs in, so that a test passes only if nothing depends on the session's zone. MariaDB has no zone
+        // names without its time-zone tables, so it gets the offset; PostgreSQL would read '+09:00' as POSIX, west of
+        // Greenwich, so it gets the name. Tokyo has no summer time.
+        config.setConnectionInitSql(container.getJdbcUrl().startsWith("jdbc:mariadb") || container.getJdbcUrl().startsWith("jdbc:mysql")
+                ? "SET time_zone = '+09:00'"
+                : "SET TIME ZONE 'Asia/Tokyo'");
         config.setUsername(container.getUsername());
         config.setPassword(container.getPassword());
         config.setMaximumPoolSize(5); // Max number of connections in the pool
