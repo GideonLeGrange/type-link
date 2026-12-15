@@ -11,6 +11,8 @@ import me.legrange.typelink.sql.structure.SqlTableColumn;
 import me.legrange.typelink.sql.structure.SqlUpdate;
 import me.legrange.typelink.sql.unpack.Readers;
 
+import java.lang.System.Logger;
+import java.lang.System.Logger.Level;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
@@ -35,9 +37,17 @@ import static me.legrange.typelink.sql.generator.SqlGenerator.generateUpdate;
 
 public final class SqlDatabase<O> extends Database<O>{
 
+    /**
+     * Every statement, with its bound values, is logged here at {@code DEBUG} before it runs. {@code System.Logger}
+     * goes to java.util.logging unless the application routes it elsewhere (SLF4J and Log4j both can), which keeps the
+     * library free of a logging dependency.
+     */
+    private static final Logger LOG = System.getLogger(SqlDatabase.class.getName());
+
     private final Supplier<Connection> connectionSupplier;
     private final IdentifierMode identifierMode;
-    private final Dialect dialect;
+    /** {@code null} until it is detected, when the caller named none; see {@link #dialect()}. */
+    private volatile Dialect dialect;
     private volatile IdentifierQuoter quoter;
     /** Set for the database handed to a transaction's work: it is bound to the transaction's one connection. */
     private final TransactionState transaction;
@@ -58,14 +68,17 @@ public final class SqlDatabase<O> extends Database<O>{
     }
 
     /**
+     * The dialect is detected from the database's metadata on first use; see {@link Dialect#detect}.
+     *
      * @param identifierMode how table and column names are written into SQL; see {@link IdentifierMode}
      */
     public SqlDatabase(Supplier<Connection> connectionSupplier, TableMapper<O> mapper, IdentifierMode identifierMode) {
-        this(connectionSupplier, mapper, identifierMode, Dialect.DEFAULT);
+        this(connectionSupplier, mapper, identifierMode, null);
     }
 
     /**
-     * @param dialect the places where the generated SQL differs for this database; see {@link Dialect}
+     * @param dialect the places where the generated SQL differs for this database; see {@link Dialect}. With
+     *                {@code null}, it is detected from the database's metadata on first use.
      */
     public SqlDatabase(Supplier<Connection> connectionSupplier, TableMapper<O> mapper, IdentifierMode identifierMode,
                        Dialect dialect) {
@@ -100,6 +113,7 @@ public final class SqlDatabase<O> extends Database<O>{
             // The quoter is resolved before the transaction opens, on its own short-lived connection, so that
             // asking the driver for metadata is not part of what the caller's work does.
             var resolved = quoter();
+            var resolvedDialect = dialect();
             con = getConnection();
             try {
                 autoCommit = con.getAutoCommit();
@@ -113,7 +127,7 @@ public final class SqlDatabase<O> extends Database<O>{
                 throw e;
             }
             var state = new TransactionState();
-            var tx = new SqlDatabase<>(() -> pinned(con, state), mapper(), identifierMode, dialect, resolved, state);
+            var tx = new SqlDatabase<>(() -> pinned(con, state), mapper(), identifierMode, resolvedDialect, resolved, state);
             try {
                 R result;
                 try {
@@ -203,17 +217,17 @@ public final class SqlDatabase<O> extends Database<O>{
     }
 
     public List<List<?>> query(SqlQuery query) throws SQLException {
-        return readFromSql(generate(query, quoter(), dialect), query.select().columns());
+        return readFromSql(generate(query, quoter(), dialect()), query.select().columns());
     }
 
     @Override
     protected int executeDelete(SqlDelete delete) throws SQLException {
-        return change(generateDelete(delete, quoter(), dialect));
+        return change(generateDelete(delete, quoter(), dialect()));
     }
 
     @Override
     protected int executeUpdate(SqlUpdate update) throws SQLException {
-        return change(generateUpdate(update, quoter(), dialect));
+        return change(generateUpdate(update, quoter(), dialect()));
     }
 
     /**
@@ -226,13 +240,15 @@ public final class SqlDatabase<O> extends Database<O>{
 
     @Override
     protected int executeInsert(List<SqlInsert> inserts) throws SQLException {
-        var fragments = inserts.stream().map(insert -> generateInsert(insert, quoterOrThrow(), dialect)).toList();
+        var quoter = quoter();
+        var dialect = dialect();
+        var fragments = inserts.stream().map(insert -> generateInsert(insert, quoter, dialect)).toList();
         return write(db -> db.insertBatch(fragments));
     }
 
     @Override
     protected Object executeInsertWithKey(SqlInsert insert, SqlTableColumn generated) throws SQLException {
-        var fragment = generateInsert(insert, quoter(), dialect);
+        var fragment = generateInsert(insert, quoter(), dialect());
         return write(db -> db.insertReadingKey(fragment, generated));
     }
 
@@ -256,19 +272,12 @@ public final class SqlDatabase<O> extends Database<O>{
         });
     }
 
-    private IdentifierQuoter quoterOrThrow() {
-        try {
-            return quoter();
-        } catch (SQLException e) {
-            throw new QueryException(e.getMessage(), e);
-        }
-    }
-
     /** All the fragments are for the same statement, so it is prepared once and each row's values are batched. */
     private int insertBatch(List<SqlFragment> fragments) throws SQLException {
         try (var con = getConnection();
              var stmt = con.prepareStatement(fragments.getFirst().sql())) {
             for (var fragment : fragments) {
+                log(fragment);
                 bind(stmt, fragment.params());
                 stmt.addBatch();
             }
@@ -284,6 +293,7 @@ public final class SqlDatabase<O> extends Database<O>{
     private Object insertReadingKey(SqlFragment fragment, SqlTableColumn generated) throws SQLException {
         try (var con = getConnection();
              var stmt = con.prepareStatement(fragment.sql(), Statement.RETURN_GENERATED_KEYS)) {
+            log(fragment);
             bind(stmt, fragment.params());
             stmt.executeUpdate();
             try (var keys = stmt.getGeneratedKeys()) {
@@ -316,9 +326,26 @@ public final class SqlDatabase<O> extends Database<O>{
     private int update(SqlFragment fragment) throws SQLException {
         try (var con = getConnection();
              var stmt = con.prepareStatement(fragment.sql())) {
+            log(fragment);
             bind(stmt, fragment.params());
             return stmt.executeUpdate();
         }
+    }
+
+    /**
+     * The dialect the caller named, or else the one {@link Dialect#detect} picks for the database. Detection asks the
+     * driver once, on a connection of its own, and the answer is kept; two threads that race may both ask, and get the
+     * same answer.
+     */
+    private Dialect dialect() throws SQLException {
+        var d = dialect;
+        if (d == null) {
+            try (var con = getConnection()) {
+                d = Dialect.detect(con.getMetaData());
+            }
+            dialect = d;
+        }
+        return d;
     }
 
     private IdentifierQuoter quoter() throws SQLException {
@@ -335,9 +362,16 @@ public final class SqlDatabase<O> extends Database<O>{
         return q;
     }
 
+    private static void log(SqlFragment fragment) {
+        if (LOG.isLoggable(Level.DEBUG)) {
+            LOG.log(Level.DEBUG, "{0} {1}", fragment.sql(), fragment.params());
+        }
+    }
+
     private List<List<?>> readFromSql(SqlFragment fragment, SqlColumn column) throws SQLException {
         try (var con = getConnection();
              var stmt = con.prepareStatement(fragment.sql())) {
+            log(fragment);
             bind(stmt, fragment.params());
             try (var rs = stmt.executeQuery()) {
                 var readers = Readers.getReaders(mapper(), column);

@@ -89,6 +89,7 @@ public final class Readers {
             case SqlTable sqlTable -> List.of(sqlTable(mapper, sqlTable, offset));
             case SqlTableColumn sqlTableColumn -> List.of(positional(sqlTableColumn, offset));
             case SqlConcat sqlConcat -> List.of(positional(sqlConcat, offset));
+            case SqlEpochTime epochTime -> List.of(positional(epochTime, offset));
         };
     }
 

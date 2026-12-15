@@ -136,6 +136,16 @@ abstract sealed class Link2<T1, T2> extends Link permits AndLink2, DistinctLink2
         return (Row3<V1, V2, V3>) database().object(append(function1, List.of(function2, function3)));
     }
 
+    public <V1, V2, V3, V4> List<Row4<V1, V2, V3, V4>> list(SelectFunction2<T1, T2, V1> function1, SelectFunction2<T1, T2, V2> function2,
+                                                     SelectFunction2<T1, T2, V3> function3, SelectFunction2<T1, T2, V4> function4) {
+        return database().list(append(function1, List.of(function2, function3, function4)));
+    }
+
+    public <V1, V2, V3, V4> Row4<V1, V2, V3, V4> aggregate(SelectFunction2<T1, T2, V1> function1, SelectFunction2<T1, T2, V2> function2,
+                                                     SelectFunction2<T1, T2, V3> function3, SelectFunction2<T1, T2, V4> function4) {
+        return (Row4<V1, V2, V3, V4>) database().object(append(function1, List.of(function2, function3, function4)));
+    }
+
     private <L extends Link & Selection> L append(SelectFunction2<T1, T2, ?> first, List<SelectFunction2<T1, T2, ?>> rest) {
         var select = new FunctionSelectionLink(this, first);
         for (var function : rest) {

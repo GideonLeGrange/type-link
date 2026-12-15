@@ -80,6 +80,7 @@ final class Dereference {
     private static FunctionOperator dereference(FunctionOperator fo, Function<Reference, Value> function) {
         return switch (fo) {
             case Concat(var values) -> new Concat(dereference(values, function));
+            case EpochTime(var value, var unit) -> new EpochTime(dereference(value, function), unit);
         };
     }
 
@@ -93,6 +94,8 @@ final class Dereference {
                     new Multiply(type, dereference(left, function), dereference(right, function));
             case Subtract(var type, var left, var right) ->
                     new Subtract(type, dereference(left, function), dereference(right, function));
+            case Remainder(var type, var left, var right) ->
+                    new Remainder(type, dereference(left, function), dereference(right, function));
         };
     }
 

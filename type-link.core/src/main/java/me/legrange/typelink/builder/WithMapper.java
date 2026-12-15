@@ -17,7 +17,7 @@ public final class WithMapper<O> {
     private final Dialect dialect;
 
     WithMapper(Supplier<Connection> connectionSupplier, TableMapper<O> mapper) {
-        this(connectionSupplier, mapper, IdentifierMode.AUTO, Dialect.DEFAULT);
+        this(connectionSupplier, mapper, IdentifierMode.AUTO, null);
     }
 
     private WithMapper(Supplier<Connection> connectionSupplier, TableMapper<O> mapper, IdentifierMode identifierMode,
@@ -38,8 +38,10 @@ public final class WithMapper<O> {
     }
 
     /**
-     * Where the generated SQL differs for the database in use; see {@link Dialect}. The default is
-     * {@link Dialect#DEFAULT}, which is what type-link emitted before dialects existed.
+     * Where the generated SQL differs for the database in use; see {@link Dialect}. Without this, the dialect is
+     * detected from the database's metadata the first time it is needed ({@link Dialect#detect}): {@link Dialect#H2},
+     * {@link Dialect#MARIADB} for MariaDB and MySQL, {@link Dialect#POSTGRESQL}, or {@link Dialect#DEFAULT} for any
+     * other database. Name {@code Dialect.DEFAULT} here to keep the SQL type-link wrote before 2.1.
      */
     public WithMapper<O> dialect(Dialect dialect) {
         return new WithMapper<>(connectionSupplier, mapper, identifierMode, dialect);

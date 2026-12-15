@@ -28,7 +28,7 @@ compile. There is no mapping file to keep in step, and no string to get wrong at
 <dependency>
     <groupId>me.legrange.typelink</groupId>
     <artifactId>type-link.core</artifactId>
-    <version>2.0.0</version>
+    <version>2.1.0</version>
 </dependency>
 ```
 
@@ -113,6 +113,105 @@ db.from(Invoice.class)
 Also `having()`, `distinct()`, `limit()`, `orderByDescending()`, left/right/full outer joins,
 `count()`, `min()`, `max()`, and arithmetic inside an aggregate.
 
+### Arithmetic and time
+
+`+`, `-`, `*`, `/` and integer `%` work anywhere a value can appear: in `where`, in a projection,
+in `groupBy`, `having`, `orderBy`, inside an aggregate and in `setExpr`. The SQL evaluates them
+as Java does. Brackets are kept where SQL would otherwise group differently. `int` and `long`
+division truncates toward zero on every database (see [Databases and dialects](#databases-and-dialects)).
+Integer `%` is written `MOD(a, b)`. `%` on a `float` or `double` is refused.
+
+`Instant.getEpochSecond()` and `Instant.toEpochMilli()` on a column become a `BIGINT` expression,
+so a time can take part in arithmetic. Combined with a four-column projection, this down-samples
+a time series in the database: each bucket of time gives one point with its minimum, average
+and maximum.
+
+```java
+long from = rangeStart.getEpochSecond();
+long bucket = Duration.between(rangeStart, rangeEnd).getSeconds() / 300;   // 300 points
+
+List<Row4<Long, Long, Double, Long>> points = db.from(Measurement.class)
+        .where(m -> m.series().equals(series) && m.time().isAfter(rangeStart) && m.time().isBefore(rangeEnd))
+        .groupBy(m -> (m.time().getEpochSecond() - from) / bucket)
+        .orderBy(m -> (m.time().getEpochSecond() - from) / bucket)
+        .list(m -> (m.time().getEpochSecond() - from) / bucket,
+              m -> min(m.minimum()),
+              m -> avg(m.average()),
+              m -> max(m.maximum()));
+```
+
+`list(...)` and `aggregate(...)` take up to four functions for any number of tables.
+
+The aggregate helpers in `Selects` come in two forms that mean the same thing:
+`m -> min(m.minimum())`, and `min(m -> m.minimum())` (or `min(Measurement::minimum)`).
+
+## Databases and dialects
+
+type-link is tested on H2, MariaDB and PostgreSQL. Most of the SQL it writes is the same for all
+of them. Where it differs, it comes from a `Dialect`:
+
+| | `Dialect.H2` | `Dialect.MARIADB` (also MySQL) | `Dialect.POSTGRESQL` | `Dialect.DEFAULT` |
+|---|---|---|---|---|
+| `int`/`long` division | `a / b` | `a DIV b` | `a / b` | `a / b` |
+| `getEpochSecond()` | `EXTRACT(EPOCH FROM CAST(t AS TIMESTAMP WITH TIME ZONE))` | `UNIX_TIMESTAMP(t)` | `EXTRACT(EPOCH FROM CAST(t AS TIMESTAMPTZ))` | refused |
+| `FULL OUTER JOIN` | yes | refused | yes | yes |
+
+(The epoch expressions are rounded down and cast to `BIGINT`, as Java rounds them.)
+
+A database built without `.dialect(...)` asks the JDBC driver which product it is, the first time
+it needs to know, and uses the matching dialect. For any other product it uses `Dialect.DEFAULT`,
+which is what type-link wrote before dialects existed. To choose one yourself:
+
+```java
+DatabaseBuilder.of(Record.class).connection(...).mapper(...).dialect(Dialect.MARIADB).build();
+```
+
+To support another database, implement `Dialect` and override only what differs.
+
+**Time zones.** type-link binds an `Instant` as `Timestamp.from(instant)` and reads it back the
+same way, so a column without a time zone (`DATETIME`, `TIMESTAMP WITHOUT TIME ZONE`) holds the
+wall-clock time in the JVM's default zone. `getEpochSecond()` reads the column in the database
+session's time zone. The two agree when **the session's time zone is the JVM's**:
+
+- PostgreSQL: the JDBC driver sets the session zone to the JVM's when it connects.
+- H2: the session zone is the JVM's.
+- MariaDB and MySQL: the session keeps the server's zone unless the driver is told otherwise. Add
+  `forceConnectionTimeZoneToSession=true` to the JDBC URL (MariaDB Connector/J 3.x and MySQL
+  Connector/J 8.x), or run the server and the JVM in the same zone (UTC on both, typically).
+
+Two limits follow from the column having no zone. In the hour a daylight-saving zone repeats each
+autumn, a stored time cannot say which of the two it was; that is as true of reading it back as of
+`getEpochSecond()`. And on MariaDB, `UNIX_TIMESTAMP` is `NULL` before 1970 and after its upper
+limit (2038 before MariaDB 11.5).
+
+**Grouping by a computed value.** Every value is bound as a parameter. PostgreSQL does not treat
+`(x - $1) / $2` in the select list and `(x - $3) / $4` in the `GROUP BY` as the same expression.
+So when a grouped expression is also selected and contains a bound value, type-link names it in
+the select list (`AS tl_1`), then groups and orders by that name. Avoid columns named `tl_1`,
+`tl_2`, and so on.
+
+**Seeing the SQL.** Each statement and its bound values are logged through `System.Logger` at
+`DEBUG`, under the logger name `me.legrange.typelink.SqlDatabase`. With plain java.util.logging,
+set that logger to `FINE`. With SLF4J or Log4j bridging `System.Logger`, set it to `DEBUG`.
+
+## Changes in 2.1
+
+These change the behaviour of existing code:
+
+- **The dialect is detected.** A database built without `.dialect(...)` now uses `Dialect.H2`,
+  `Dialect.MARIADB` or `Dialect.POSTGRESQL` to match the database, where 2.0 always used
+  `Dialect.DEFAULT`. On MariaDB and MySQL, `int` and `long` division therefore truncates as in
+  Java, where 2.0 gave a decimal (`7 / 2` was `3.5`). `fullJoin` on MariaDB is refused by type-link
+  with a `SqlGenerateException`, where 2.0 sent it to the database, which refused it.
+  Pass `.dialect(Dialect.DEFAULT)` to get 2.0's SQL.
+- **Arithmetic keeps its brackets.** `(a - b) / c` was written `a - b / c` and computed something
+  else. Any query whose arithmetic needed brackets now gives a different, correct answer.
+- **Integer `%` is translated** to `MOD(a, b)` rather than refused.
+- **`Selects.sum`, `min` and `max` of a value** are overloaded per boxed number type
+  (`Long min(Long)`, `Integer min(Integer)`, `BigDecimal min(BigDecimal)`, …) instead of one
+  generic `<N extends Number> N min(N)`, so that `min(m -> m.minimum())` compiles. Code compiled
+  against 2.0 still runs. Generic code that passes an `N extends Number` now gets `Number` back.
+
 ## Changing data
 
 Deletes, updates and inserts are written the same way, over a single table. They stay in the
@@ -170,7 +269,7 @@ The Maven plugin finds them at build time instead:
 <plugin>
     <groupId>me.legrange.typelink</groupId>
     <artifactId>type-link.plugins</artifactId>
-    <version>2.0.0</version>
+    <version>2.1.0</version>
     <executions>
         <execution><goals><goal>validate-queries</goal></goals></execution>
     </executions>

@@ -49,9 +49,10 @@ public final class Virtual {
         if (LocalTime.class.isAssignableFrom(targetClass)) {
             return localDate(methodName, paramCount);
         }
-        // Instant has the same isAfter/isBefore/equals shape as the java.time types above, not Date's before/after.
+        // Instant has the same isAfter/isBefore/equals shape as the java.time types above, not Date's before/after,
+        // and its epoch count, which makes a time usable in arithmetic: grouping by a time bucket, say.
         if (Instant.class.isAssignableFrom(targetClass)) {
-            return localDate(methodName, paramCount);
+            return instant(methodName, paramCount);
         }
         if (Date.class.isAssignableFrom(targetClass)) {
             return date(methodName, paramCount);
@@ -95,6 +96,18 @@ public final class Virtual {
                 default -> null;
             };
             default -> null;
+        });
+    }
+
+    private static Optional<VirtualMethod> instant(String methodName, int paramCount) throws DecoderException {
+        return ofNullable(switch (methodName) {
+            case "getEpochSecond" -> paramCount == 0
+                    ? new VirtualMethod(list -> new EpochTime(list.getFirst(), EpochTime.Unit.SECONDS))
+                    : null;
+            case "toEpochMilli" -> paramCount == 0
+                    ? new VirtualMethod(list -> new EpochTime(list.getFirst(), EpochTime.Unit.MILLISECONDS))
+                    : null;
+            default -> localDate(methodName, paramCount).orElse(null);
         });
     }
 
