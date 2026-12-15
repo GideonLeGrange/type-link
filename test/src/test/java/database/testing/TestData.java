@@ -14,10 +14,9 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.RecordComponent;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.text.SimpleDateFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -113,9 +112,13 @@ public final class TestData {
             new Reading(5L, "echo", 3_000_000_000L, 99.75f, (short) -300, (byte) -100, 'D', true)
     );
 
-    /** Converts a local date-time to a {@link Date} in the JVM's default time zone. */
+    /**
+     * The {@link Date} whose stored wall-clock time is {@code dateTime}: type-link stores an instant as its wall-clock
+     * time in UTC by default, so this is that time read as UTC. Up to 2.1 it was read in the JVM's zone, as type-link
+     * then bound it.
+     */
     public static Date date(LocalDateTime dateTime) {
-        return Date.from(dateTime.atZone(ZoneId.systemDefault()).toInstant());
+        return Date.from(dateTime.toInstant(ZoneOffset.UTC));
     }
 
     static void populateData(Supplier<Connection> connectionSupplier) throws SQLException, InvocationTargetException, IllegalAccessException {
@@ -170,6 +173,8 @@ public final class TestData {
         }
     }
 
+    private static final DateTimeFormatter SQL_DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
     private static String format(Object val) {
         return switch (val) {
             case String s -> "'" + s + "'";
@@ -182,7 +187,8 @@ public final class TestData {
             case Byte b -> b.toString();
             case Character c -> "'" + c + "'";
             case LocalDate ld -> "'" + ld.format(DateTimeFormatter.ISO_DATE) + "'";
-            case Date d -> "'" + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(d) + "'";
+            // the wall-clock time in UTC, as type-link stores a Date by default; not the JVM's zone
+            case Date d -> "'" + LocalDateTime.ofInstant(d.toInstant(), ZoneOffset.UTC).format(SQL_DATE_TIME) + "'";
             case null -> "NULL";
             default -> "'" + val + "'";
         };

@@ -6,17 +6,18 @@ import org.junit.jupiter.api.TestTemplate;
 import rec.Schedule;
 
 import java.sql.SQLException;
-import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * {@link Instant} has no SQL type of its own - it is bound and read back as a {@code TIMESTAMP}, the
- * same as {@code java.util.Date} - so rows are inserted through a bound {@link Timestamp} parameter
- * rather than a literal SQL string, to keep this test independent of how the JVM's default time zone
- * would otherwise affect parsing that literal.
+ * {@link Instant} has no SQL type of its own: type-link stores it in a zone-less {@code TIMESTAMP} as its wall-clock
+ * time in UTC (the default instant zone). The rows are inserted the same way, as a bound {@link LocalDateTime} in UTC,
+ * which no driver adjusts for the JVM's or the session's zone. Up to 2.1 they were inserted as
+ * {@code Timestamp.from(instant)}, the JVM-zone convention type-link then used.
  */
 @SuppressWarnings("NewClassNamingConvention")
 public final class Test_0183_InstantWhere extends DatabaseTest {
@@ -32,10 +33,10 @@ public final class Test_0183_InstantWhere extends DatabaseTest {
         try (var con = testDb.getConnection();
              var stmt = con.prepareStatement("INSERT INTO Schedule VALUES (?, ?)")) {
             stmt.setLong(1, 1L);
-            stmt.setObject(2, Timestamp.from(EARLY));
+            stmt.setObject(2, LocalDateTime.ofInstant(EARLY, ZoneOffset.UTC));
             stmt.executeUpdate();
             stmt.setLong(1, 2L);
-            stmt.setObject(2, Timestamp.from(LATE));
+            stmt.setObject(2, LocalDateTime.ofInstant(LATE, ZoneOffset.UTC));
             stmt.executeUpdate();
             stmt.setLong(1, 3L);
             stmt.setNull(2, java.sql.Types.TIMESTAMP);

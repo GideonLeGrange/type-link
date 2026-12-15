@@ -67,4 +67,15 @@ public final class WriteSupport {
             }
         }, TableMapper.RECORD_MAPPER);
     }
+
+    /** As {@link #sql(TestDatabase)}, storing instants as wall-clock time in {@code instantZone}. */
+    public static SqlDatabase<Record> sql(TestDatabase db, java.time.ZoneOffset instantZone) {
+        return new SqlDatabase<>(() -> {
+            try {
+                return db.getConnection();
+            } catch (SQLException e) {
+                throw new RuntimeException(e);
+            }
+        }, TableMapper.RECORD_MAPPER, me.legrange.typelink.IdentifierMode.AUTO, null, instantZone);
+    }
 }

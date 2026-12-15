@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneOffset;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
@@ -43,16 +44,33 @@ public final class ResultSetFunctions {
         });
         functions.put(LocalDate.class, (rs, index) -> rs.getObject(index, LocalDate.class));
         functions.put(LocalDateTime.class, (rs, index) -> rs.getObject(index, LocalDateTime.class));
-        // getDate() drops the time of day; getTimestamp() keeps it (and also reads DATE columns).
-        functions.put(Date.class, (rs, index) -> {
-            var timestamp = rs.getTimestamp(index);
-            return timestamp == null ? null : new Date(timestamp.getTime());
-        });
-        // Instant has no SQL type of its own either - read as a timestamp, same as Date.
-        functions.put(Instant.class, (rs, index) -> {
-            var timestamp = rs.getTimestamp(index);
-            return timestamp == null ? null : timestamp.toInstant();
-        });
+        // Instant and Date are not in this map: they are read in the database's instant zone; see instantReader.
+    }
+
+    /**
+     * The reader for a column that holds an instant ({@link Instant} or {@link java.util.Date}) as the wall-clock time
+     * in {@code zone}, the way {@code SqlDatabase} binds one.
+     *
+     * <p>Up to 2.1 these were read with {@code getTimestamp}, which takes the wall-clock time to be in the JVM's
+     * default zone. A value then meant a different instant on a machine in another zone, and disagreed with data
+     * written by anything that stores instants in a fixed zone. The zone is now the database's choice
+     * ({@code DatabaseBuilder.instantZone}, UTC unless it says otherwise), and the JVM's zone plays no part.
+     */
+    private static ColumnReader<?> instantReader(Class<?> type, ZoneOffset zone) {
+        if (type == Instant.class) {
+            return (rs, index) -> {
+                var wallClock = rs.getObject(index, LocalDateTime.class);
+                return wallClock == null ? null : wallClock.toInstant(zone);
+            };
+        }
+        return (rs, index) -> {
+            var wallClock = rs.getObject(index, LocalDateTime.class);
+            return wallClock == null ? null : Date.from(wallClock.toInstant(zone));
+        };
+    }
+
+    private static boolean isInstant(Class<?> type) {
+        return type == Instant.class || type == Date.class;
     }
 
     private static Character readChar(ResultSet rs, int index, Character ifNull) throws SQLException {
@@ -99,7 +117,10 @@ public final class ResultSetFunctions {
      * The reader for a value the query computes (a constant, an aggregate, arithmetic). A number is always read
      * as a number: a primitive and its boxed type read alike, and a NULL comes back as zero.
      */
-    public static ColumnReader<?> getColumnReader(Class<?> type) {
+    public static ColumnReader<?> getColumnReader(Class<?> type, ZoneOffset instantZone) {
+       if (isInstant(type)) {
+           return instantReader(type, instantZone);
+       }
        if (functions.containsKey(type)) {
            return functions.get(type);
        }
@@ -110,11 +131,21 @@ public final class ResultSetFunctions {
      * The reader for a table column of the declared type. A primitive type has no null, so it reads as a plain
      * number; a boxed type means the column may be NULL, and keeps it as null.
      */
-    public static ColumnReader<?> getDeclaredColumnReader(Class<?> declared) {
+    public static ColumnReader<?> getDeclaredColumnReader(Class<?> declared, ZoneOffset instantZone) {
         if (nullable.containsKey(declared)) {
             return nullable.get(declared);
         }
-        return getColumnReader(declared);
+        return getColumnReader(declared, instantZone);
+    }
+
+    /** {@link #getColumnReader(Class, ZoneOffset)} with instants in UTC, the default. */
+    public static ColumnReader<?> getColumnReader(Class<?> type) {
+        return getColumnReader(type, ZoneOffset.UTC);
+    }
+
+    /** {@link #getDeclaredColumnReader(Class, ZoneOffset)} with instants in UTC, the default. */
+    public static ColumnReader<?> getDeclaredColumnReader(Class<?> declared) {
+        return getDeclaredColumnReader(declared, ZoneOffset.UTC);
     }
 
 }

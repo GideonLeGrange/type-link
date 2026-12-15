@@ -20,7 +20,7 @@ db.from(Invoice.class)
 
 - **Java 25** (`maven.compiler.source/target` 25, not `release`). It uses preview-free JDK 25 features: the ClassFile
   API, `_` unnamed variables, record patterns, and sealed hierarchies everywhere.
-- Maven multi-module, groupId `me.legrange.typelink`, version in root `pom.xml` (currently 2.1.0). Apache 2.0.
+- Maven multi-module, groupId `me.legrange.typelink`, version in root `pom.xml` (currently 2.2.0). Apache 2.0.
 
 | module | contents |
 |---|---|
@@ -39,14 +39,14 @@ db.from(Invoice.class)
   Maven reuses the debug-bearing classes and the profile tests nothing. CI (`.github/workflows/build.yml`) runs both
   the normal and `no-debug-info` builds.
 - To release: `mvn -P release deploy`. It is GPG-signed and staged on the Central Portal with `autoPublish=false`.
-- As of 2.1.0 (2026-12), the suite has 959 tests and all pass on H2. With `TEST_DATABASES=all` it has 2411 (H2,
+- As of 2.2.0 (2026-12), the suite has 967 tests and all pass on H2. With `TEST_DATABASES=all` it has 2429 (H2,
   MariaDB 10.5, PostgreSQL 16), and one fails on MariaDB: `Test_4100_SubQueryGaps.testSubQueryWithLimitInWhere`,
   because MariaDB does not support `LIMIT` inside an `IN` sub-query. It failed in 2.0 as well.
-- Time zones: run with `-DargLine=-Duser.timezone=America/New_York` (or `Africa/Johannesburg`) to check that epoch
-  counts agree with how `Instant`s are stored; the suite passes in UTC and both of those, on all three databases. CI
-  has a job for New York (H2 only). The MariaDB test URL carries `forceConnectionTimeZoneToSession=true`, the setting
-  users need too (see README "Databases and dialects").
-- `-P no-debug-info` also passes (959 tests, 2 skipped). A local variable declared inside a lambda body has no slot
+- Time zones: every test connection's session is put in Tokyo time (`connectionInitSql` in `InMemoryDatabase` and
+  `TestContainerDatabase`), a zone that is neither UTC nor any JVM zone the suite runs in, so nothing may depend on the
+  session's zone. Run with `-DargLine=-Duser.timezone=America/New_York` (or `Africa/Johannesburg`) to vary the JVM's;
+  the suite passes in UTC and both, on all three databases. CI has a job for New York (H2 only).
+- `-P no-debug-info` also passes (967 tests, 2 skipped). A local variable declared inside a lambda body has no slot
   entry without a `LocalVariableTable`, so `BytecodeParser.local` makes one on the first store; before that,
   `Test_6040_LocalVariablesInLambdaBody` threw a `NullPointerException` there, on `main` too.
 
@@ -237,7 +237,9 @@ db.from(Invoice.class)
   - `Test_7200_Arithmetic`, `Test_7210_EpochTime`, `Test_7220_TimeBuckets` (grouping a time series into buckets, the
     query that motivated 2.1) and `Test_7230_FourColumnJoins` build their own tables per test the same way; their
     generated-SQL side is `Test_5110_ArithmeticGrouping`, `Test_5120_IntegerDivisionAndModulo`, `Test_5130_EpochTime`.
-    Expected values are computed in Java over the rows read back.
+    Expected values are computed in Java over the rows read back. `Test_7240_InstantZone` seeds rows as SQL literals
+    (UTC wall-clock time, outside type-link) and checks filters, epoch counts and read-back against them, also with a
+    `+05:30` instant zone; it fails on a UTC JVM if binding goes back to `Timestamp.from`.
   - The write tests (`Test_7100_Transactions`, `Test_7110_Delete`, `Test_7120_Update`, `Test_7130_Insert`) are
     `@TestTemplate`s too. They build their own tables per test (`@BeforeEach`), using `database/testing/WriteSupport`
     (DDL runner, the auto-increment key definition that differs per database, a database whose connections have
@@ -261,12 +263,20 @@ db.from(Invoice.class)
   - All of them use `LIMIT n OFFSET m` and `CONCAT(...)`, so SQL Server and Oracle (pre-12c syntax) are not
     supported until a dialect for them exists.
   - The `fullJoin` test only runs its assertion on PostgreSQL; MariaDB has no FULL JOIN (`Dialect.MARIADB` refuses it).
-- **Epoch counts depend on the session time zone.** An `Instant` is stored as JVM-local wall-clock time in a zone-less
-  column, and the dialects' epoch SQL reads the column in the session zone, so they agree only when the session zone is
-  the JVM's: true by default for PostgreSQL (driver sets it) and H2, and for MariaDB only with
-  `forceConnectionTimeZoneToSession=true` or matching server/JVM zones. A probe across zones showed `TIMESTAMPDIFF`
-  from `FROM_UNIXTIME(0)` is wrong across DST, and plain `EXTRACT(EPOCH FROM t)` on PostgreSQL/H2 treats the column as
-  UTC. MariaDB's `UNIX_TIMESTAMP` is NULL before 1970.
+- **Instants are stored as wall-clock time in the instant zone** (`WithMapper.instantZone(ZoneOffset)`, UTC by
+  default; a `SqlDatabase` field). `SqlDatabase.bindable` binds an `Instant` or plain `java.util.Date` as
+  `LocalDateTime.ofInstant(x, zone)`, and a `java.sql.Timestamp` as its `toLocalDateTime()` (H2 otherwise shifts it by
+  the JVM/session zone difference). `ResultSetFunctions.instantReader` reads `getObject(i, LocalDateTime.class)` back
+  in the zone, so the readers take a `ZoneOffset` (`Readers.getReaders(mapper, column, zone)`; the zone-less overloads,
+  which the test harness uses for its control SQL, mean UTC). `Dialect.epochTime` is zone-free - the count as if the
+  wall-clock time were UTC (`EXTRACT(EPOCH FROM t)` on H2/PostgreSQL, `TIMESTAMPDIFF(MICROSECOND, '1970-01-01
+  00:00:00', t)` divided by 1000 and floored twice on MariaDB, because MariaDB rounds a division to 4 decimals
+  before `FLOOR`, so `/ 1000000` turned `.999999` into the next second) - and `SqlGenerator.epochTime` subtracts the zone's offset as a literal. Up to 2.1
+  the JVM's zone was used for binding/reading and the session's for epoch counts (`UNIX_TIMESTAMP`, casts to
+  `TIMESTAMPTZ`), which needed `forceConnectionTimeZoneToSession=true` on MariaDB and broke against UTC-stored data
+  (FiveNines/HeliORM) on a non-UTC JVM. Columns *with* a zone (MariaDB `TIMESTAMP`, `TIMESTAMPTZ`) still convert
+  through the session's zone; `schema.sql` uses `timestamp`, which on MariaDB is such a column, and stays consistent
+  only because every session in a run has the same zone.
 - **A captured variable is a bound constant everywhere a value lambda is read**, including as an operand of arithmetic
   (`c.id() * bump`) in a projection, a `where`, an `orderBy` and a `setExpr`. `ColumnResolver.column` takes an `Argument`
   for a table only when `isRowParameter()`, and `columns(Context, Lambda)` binds the lambda's captured values the way

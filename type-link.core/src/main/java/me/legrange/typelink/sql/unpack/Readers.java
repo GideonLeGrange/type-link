@@ -5,6 +5,7 @@ import me.legrange.typelink.sql.structure.*;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -28,6 +29,12 @@ public final class Readers {
 
     @SuppressWarnings({"rawtypes", "unchecked"})
     public static List<ResultSetReader> getReaders(ResultSet rs, TableMapper<?> mapper, List<Class<?>> types) throws SQLException {
+        return getReaders(rs, mapper, types, ZoneOffset.UTC);
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public static List<ResultSetReader> getReaders(ResultSet rs, TableMapper<?> mapper, List<Class<?>> types,
+                                                   ZoneOffset zone) throws SQLException {
         var res = new ArrayList<ResultSetReader>();
         var offset = 0;
         var columns = getColumns(rs);
@@ -37,13 +44,13 @@ public final class Readers {
                 List<String> columnNames = mapper.columnNames(type);
                 var columnReaders = new HashMap<String, ResultSetReader>();
                 for (var colunmName : columnNames) {
-                    columnReaders.put(colunmName, new IndexedColumnReader(indexOf(columns, tableName, colunmName), getDeclaredColumnReader(enumAsString(mapper.columnType(type, colunmName)))));
+                    columnReaders.put(colunmName, new IndexedColumnReader(indexOf(columns, tableName, colunmName), getDeclaredColumnReader(enumAsString(mapper.columnType(type, colunmName)), zone)));
                 }
                 var reader = new ObjectReader(mapper, type, columnReaders);
                 res.add(reader);
                 offset += reader.columnCount();
             } else {
-                res.add(new IndexedColumnReader(offset + 1, getColumnReader(resolveType(type))));
+                res.add(new IndexedColumnReader(offset + 1, getColumnReader(resolveType(type), zone)));
                 offset++;
             }
         }
@@ -52,12 +59,18 @@ public final class Readers {
 
     @SuppressWarnings({"rawtypes", "unchecked"})
     public static ObjectReader makeObjectReader(TableMapper mapper, ResultSet rs, Class<?> objectType) throws SQLException {
+        return makeObjectReader(mapper, rs, objectType, ZoneOffset.UTC);
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public static ObjectReader makeObjectReader(TableMapper mapper, ResultSet rs, Class<?> objectType, ZoneOffset zone)
+            throws SQLException {
         var tableName = mapper.tableName(objectType);
         var readers = new HashMap<String, ResultSetReader>();
         List<String> columnNames = mapper.columnNames(objectType);
         var columns = getColumns(rs);
         for (var colunmName : columnNames) {
-            readers.put(colunmName, new IndexedColumnReader(indexOf(columns, tableName, colunmName), getDeclaredColumnReader(enumAsString(mapper.columnType(objectType, colunmName)))));
+            readers.put(colunmName, new IndexedColumnReader(indexOf(columns, tableName, colunmName), getDeclaredColumnReader(enumAsString(mapper.columnType(objectType, colunmName)), zone)));
         }
         return new ObjectReader(mapper, objectType, readers);
     }
@@ -75,29 +88,34 @@ public final class Readers {
      * @param column the columns the query selects
      */
     public static List<ResultSetReader> getReaders(TableMapper<?> mapper, SqlColumn column) {
-        return getReaders(mapper, column, 0);
+        return getReaders(mapper, column, ZoneOffset.UTC);
+    }
+
+    /** As {@link #getReaders(TableMapper, SqlColumn)}, reading instants as wall-clock time in {@code zone}. */
+    public static List<ResultSetReader> getReaders(TableMapper<?> mapper, SqlColumn column, ZoneOffset zone) {
+        return getReaders(mapper, column, 0, zone);
     }
 
     /** The readers for {@code sqlColumn}, which starts {@code offset} columns into the result. */
-    private static List<ResultSetReader> getReaders(TableMapper<?> mapper, SqlColumn sqlColumn, int offset) {
+    private static List<ResultSetReader> getReaders(TableMapper<?> mapper, SqlColumn sqlColumn, int offset, ZoneOffset zone) {
         return switch (sqlColumn) {
-            case SqlAll sqlAll -> sqlAll(mapper, sqlAll, offset);
-            case SqlConstant sqlConstant -> List.of(positional(sqlConstant, offset));
-            case SqlFunction sqlFunction -> List.of(positional(sqlFunction, offset));
-            case SqlOperation sqlOperation -> List.of(positional(sqlOperation, offset));
-            case SqlSubSelect sqlSubSelect -> List.of(positional(sqlSubSelect, offset));
-            case SqlTable sqlTable -> List.of(sqlTable(mapper, sqlTable, offset));
-            case SqlTableColumn sqlTableColumn -> List.of(positional(sqlTableColumn, offset));
-            case SqlConcat sqlConcat -> List.of(positional(sqlConcat, offset));
-            case SqlEpochTime epochTime -> List.of(positional(epochTime, offset));
+            case SqlAll sqlAll -> sqlAll(mapper, sqlAll, offset, zone);
+            case SqlConstant sqlConstant -> List.of(positional(sqlConstant, offset, zone));
+            case SqlFunction sqlFunction -> List.of(positional(sqlFunction, offset, zone));
+            case SqlOperation sqlOperation -> List.of(positional(sqlOperation, offset, zone));
+            case SqlSubSelect sqlSubSelect -> List.of(positional(sqlSubSelect, offset, zone));
+            case SqlTable sqlTable -> List.of(sqlTable(mapper, sqlTable, offset, zone));
+            case SqlTableColumn sqlTableColumn -> List.of(positional(sqlTableColumn, offset, zone));
+            case SqlConcat sqlConcat -> List.of(positional(sqlConcat, offset, zone));
+            case SqlEpochTime epochTime -> List.of(positional(epochTime, offset, zone));
         };
     }
 
-    private static List<ResultSetReader> sqlAll(TableMapper<?> mapper, SqlAll all, int offset) {
+    private static List<ResultSetReader> sqlAll(TableMapper<?> mapper, SqlAll all, int offset, ZoneOffset zone) {
         var res = new ArrayList<ResultSetReader>();
         var next = offset;
         for (var column : all.columns()) {
-            var readers = getReaders(mapper, column, next);
+            var readers = getReaders(mapper, column, next, zone);
             res.addAll(readers);
             next += readers.stream().mapToInt(ResultSetReader::columnCount).sum();
         }
@@ -105,24 +123,24 @@ public final class Readers {
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static ResultSetReader sqlTable(TableMapper mapper, SqlTable table, int offset) {
+    private static ResultSetReader sqlTable(TableMapper mapper, SqlTable table, int offset, ZoneOffset zone) {
         List<String> columnNames = table.columns().isEmpty()
                 ? mapper.columnNames(table.type())
                 : table.columns().stream().map(SqlTableColumn::name).toList();
         var readers = new HashMap<String, ResultSetReader>();
         for (var i = 0; i < columnNames.size(); ++i) {
             var name = columnNames.get(i);
-            readers.put(name, new IndexedColumnReader(offset + i + 1, getDeclaredColumnReader(enumAsString(mapper.columnType(table.type(), name)))));
+            readers.put(name, new IndexedColumnReader(offset + i + 1, getDeclaredColumnReader(enumAsString(mapper.columnType(table.type(), name)), zone)));
         }
         return new ObjectReader(mapper, table.type(), readers);
     }
 
     /** A single value in the result, {@code offset} columns in. */
-    private static ResultSetReader positional(SqlColumn column, int offset) {
+    private static ResultSetReader positional(SqlColumn column, int offset, ZoneOffset zone) {
         // a column of a table keeps NULL when its declared type is boxed; a computed value is read as a number
         var reader = column instanceof SqlTableColumn tableColumn
-                ? getDeclaredColumnReader(enumAsString(tableColumn.type()))
-                : getColumnReader(resolveType(typeFor(column)));
+                ? getDeclaredColumnReader(enumAsString(tableColumn.type()), zone)
+                : getColumnReader(resolveType(typeFor(column)), zone);
         if (column instanceof SqlTableColumn tableColumn && tableColumn.optional()) {
             return new IndexedColumnReader(offset + 1, optional(reader));
         }
