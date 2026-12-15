@@ -88,6 +88,43 @@ class Test_5130_EpochTime {
         assertEquals(List.of(start.getEpochSecond()), db.params());
     }
 
+    record Window(Instant start) {
+    }
+
+    static final class Holder {
+        final Instant start = Instant.parse("2026-02-01T00:00:00.500Z");
+    }
+
+    /** Any Instant that is not a column is still counted in Java and bound, as it was before 2.1. */
+    @Test
+    void anInstantFromAStaticCallIsCountedInJava() {
+        var db = new CapturingDatabase();
+        db.from(Sample.class).where(s -> s.id() < Instant.now().getEpochSecond()).list();
+
+        assertTrue(db.sql().endsWith(" WHERE Sample.id < ?"), db.sql());
+        assertTrue(db.params().getFirst() instanceof Long, String.valueOf(db.params()));
+    }
+
+    @Test
+    void anInstantReadFromACapturedRecordIsCountedInJava() {
+        var db = new CapturingDatabase();
+        var window = new Window(Instant.parse("2026-02-01T00:00:00.500Z"));
+        db.from(Sample.class).where(s -> s.id() > window.start().getEpochSecond()).list();
+
+        assertTrue(db.sql().endsWith(" WHERE Sample.id > ?"), db.sql());
+        assertEquals(List.of(window.start().getEpochSecond()), db.params());
+    }
+
+    @Test
+    void anInstantReadFromAFieldOfACapturedObjectIsCountedInJava() {
+        var db = new CapturingDatabase();
+        var holder = new Holder();
+        db.from(Sample.class).list(s -> s.id() - holder.start.toEpochMilli());
+
+        assertTrue(db.sql().startsWith("SELECT Sample.id - ? FROM"), db.sql());
+        assertEquals(List.of(holder.start.toEpochMilli()), db.params());
+    }
+
     @Test
     void theOtherInstantMethodsStillWork() {
         var db = new CapturingDatabase();

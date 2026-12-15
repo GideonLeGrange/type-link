@@ -258,9 +258,10 @@ db.from(Invoice.class)
   `forceConnectionTimeZoneToSession=true` or matching server/JVM zones. A probe across zones showed `TIMESTAMPDIFF`
   from `FROM_UNIXTIME(0)` is wrong across DST, and plain `EXTRACT(EPOCH FROM t)` on PostgreSQL/H2 treats the column as
   UTC. MariaDB's `UNIX_TIMESTAMP` is NULL before 1970.
-- **Bug, not yet fixed: `from(A, B, C).list()` returns the tables reversed.** `Link.tables()` walks the chain
-  right-to-left and reverses the result, which also reverses the types inside one multi-table `FromLink`, so the
-  whole-row select lists `C, B, A` and `Row3.v1()` is a `C`. A `join` chain is unaffected. It was on 2.0 too.
+- **Bug, not yet fixed: a multi-table `from(A, B[, C[, D]]).list()` selects the tables reversed.** `Link.tables()`
+  walks the chain right-to-left and reverses the result, which also reverses the types inside one multi-table
+  `FromLink`, so the whole-row select lists `B, A` (or `D, C, B, A`) while the `WHERE` resolves correctly. A `join`
+  chain is unaffected. It was on 2.0 too.
 - **A captured variable is a bound constant everywhere a value lambda is read**, including as an operand of arithmetic
   (`c.id() * bump`) in a projection, a `where`, an `orderBy` and a `setExpr`. `ColumnResolver.column` takes an `Argument`
   for a table only when `isRowParameter()`, and `columns(Context, Lambda)` binds the lambda's captured values the way

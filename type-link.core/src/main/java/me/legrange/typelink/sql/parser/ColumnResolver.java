@@ -315,22 +315,31 @@ final class ColumnResolver {
     private static SqlColumn functionOperator(Context context, FunctionOperator op) {
         return switch (op) {
             case Concat concat -> new SqlConcat(concat.values().stream().map(value -> column(context, value)).toList());
-            case EpochTime(Value value, EpochTime.Unit unit) -> epochTime(column(context, value), unit);
+            case EpochTime(Value value, EpochTime.Unit unit) -> epochTime(ClauseBuilder.value(context, value), unit);
         };
     }
 
     /**
-     * An epoch count of a column, or of a value the lambda captured. A captured {@code Instant} is counted here, in Java,
-     * and bound as a number: there is no column to read, and it spares the database a conversion whose answer depends
-     * on its session time zone.
+     * An epoch count of a column, or of any other {@code Instant}. The operand is resolved the way a predicate's
+     * operands are, so an {@code Instant} that is not a column - captured, read from a captured object, or the result of
+     * a call such as {@code Instant.now()} - is computed in Java and counted there, then bound as a number, as it was
+     * before epoch counts of columns were translated. Only a column is left to the database's conversion, whose answer
+     * depends on its session time zone.
      */
-    private static SqlColumn epochTime(SqlColumn column, EpochTime.Unit unit) {
-        if (column instanceof SqlConstant(java.time.Instant instant)) {
-            return new SqlConstant(switch (unit) {
+    private static SqlColumn epochTime(SqlPart operand, EpochTime.Unit unit) {
+        return switch (operand) {
+            case SqlConstant(java.time.Instant instant) -> new SqlConstant(switch (unit) {
                 case SECONDS -> instant.getEpochSecond();
                 case MILLISECONDS -> instant.toEpochMilli();
             });
-        }
+            case SqlConstant(Object value) when value == null -> new SqlConstant(null);
+            case SqlColumn column -> sqlEpochTime(column, unit);
+            default -> throw new QueryParseException(format("Cannot count epoch %s of %s. BUG!",
+                    unit.name().toLowerCase(java.util.Locale.ROOT), operand.getClass().getSimpleName()));
+        };
+    }
+
+    private static SqlColumn sqlEpochTime(SqlColumn column, EpochTime.Unit unit) {
         return new SqlEpochTime(column, switch (unit) {
             case SECONDS -> SqlEpochTime.Unit.SECONDS;
             case MILLISECONDS -> SqlEpochTime.Unit.MILLISECONDS;
