@@ -282,7 +282,8 @@ db.from(Invoice.class)
 - A bare boolean column used as a predicate (`i -> i.paid()`) becomes `col = true`.
 - Calling methods on captured objects runs them with reflection **while the query is built**. They must be
   side-effect free.
-- On a decode failure, `LambdaParser.body` **prints the bytecode to `System.out`** before rethrowing.
+- On a decode failure, `LambdaParser.body` logs the bytecode (`BytecodePrinter.toText`) at `DEBUG` on the
+  `me.legrange.typelink.lambda.parser.LambdaParser` logger before rethrowing. Nothing in core writes to standard output.
 - `validate-queries` checks only failures that hold regardless of context: it calls `BytecodeParser` directly and
   `UnrepresentableValues` for value lambdas, without a mapper or `Context`. Mapping errors (a getter that isn't a
   column) still surface only at run time.

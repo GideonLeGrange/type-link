@@ -9,6 +9,11 @@ import java.util.Map;
 
 import static java.lang.String.format;
 
+/**
+ * Writes a method's bytecode out as text, one element a line, for a reader working out why a lambda would not decode.
+ * It returns the text rather than printing it: a library has no business writing to standard output, so the caller
+ * decides where it goes (the logger, at {@code DEBUG}).
+ */
 final class BytecodePrinter {
 
     private final CodeModel model;
@@ -20,8 +25,8 @@ final class BytecodePrinter {
         this.labels = findLabels(model);
     }
 
-    static void printModel(CodeModel model) {
-        new BytecodePrinter(model).print();
+    static String toText(CodeModel model) {
+        return new BytecodePrinter(model).text();
     }
 
     private static Map<Label, Integer> findLabels(CodeModel model) {
@@ -36,8 +41,8 @@ final class BytecodePrinter {
         return res;
     }
 
-    void print(CodeElement code) {
-        System.out.println(switch (code) {
+    private String line(CodeElement code) {
+        return switch (code) {
             case Label label -> asString(label) + ":";
             case LineNumber lineNumber -> asString(lineNumber);
             case LocalVariable lv -> {
@@ -59,14 +64,15 @@ final class BytecodePrinter {
                     format("%s %s", noi.opcode(), noi.className().name().stringValue().replace('/', '.'));
             case StackInstruction si -> format("%s", si.opcode());
             default -> "\t" + code;
-        });
+        };
     }
 
-    private void print() {
+    private String text() {
+        var text = new StringBuilder();
         for (var code : model.elementList()) {
-            print(code);
+            text.append(line(code)).append(System.lineSeparator());
         }
-
+        return text.toString();
     }
 
     private String asString(FieldInstruction fi) {

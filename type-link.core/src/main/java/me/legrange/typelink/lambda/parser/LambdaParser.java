@@ -6,6 +6,8 @@ import me.legrange.typelink.lambda.structure.MethodReference;
 import me.legrange.typelink.lambda.structure.Value;
 
 import java.io.Serializable;
+import java.lang.System.Logger;
+import java.lang.System.Logger.Level;
 import java.lang.invoke.SerializedLambda;
 
 import static me.legrange.typelink.lambda.parser.ClassUtil.findCodeModel;
@@ -14,6 +16,14 @@ import static me.legrange.typelink.lambda.parser.ClassUtil.methodReferenceTarget
 import static me.legrange.typelink.lambda.parser.ClassUtil.toSerializedLambda;
 
 public final class LambdaParser {
+
+    /**
+     * When a lambda will not decode, its bytecode is logged here at {@code DEBUG}. It used to be printed to standard
+     * output on every failure, which filled the logs of applications and of the test suite (whose tests of refused
+     * constructs fail on purpose); the exception says what went wrong, and the bytecode is there for whoever turns
+     * this logger up.
+     */
+    private static final Logger LOG = System.getLogger(LambdaParser.class.getName());
 
     private LambdaParser() {
     }
@@ -39,8 +49,10 @@ public final class LambdaParser {
         try {
             return BytecodeParser.resolve(BytecodeParser.parseBytecode(model, capturedCount));
         } catch (DecoderException e) {
-            System.out.println("--- Byte value that failed ---");
-            BytecodePrinter.printModel(model);
+            if (LOG.isLoggable(Level.DEBUG)) {
+                LOG.log(Level.DEBUG, "Bytecode of the lambda that failed to decode ({0}):{1}{2}",
+                        e.getMessage(), System.lineSeparator(), BytecodePrinter.toText(model));
+            }
             throw e;
         }
     }
