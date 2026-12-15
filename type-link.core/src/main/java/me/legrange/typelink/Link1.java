@@ -136,6 +136,16 @@ abstract sealed class Link1<T1> extends Link permits AndLink1, DistinctLink1, Fr
         return (Row3<V1, V2, V3>) database().object(append(function1, List.of(function2, function3)));
     }
 
+    public <V1, V2, V3, V4> List<Row4<V1, V2, V3, V4>> list(SelectFunction1<T1, V1> function1, SelectFunction1<T1, V2> function2,
+                                                     SelectFunction1<T1, V3> function3, SelectFunction1<T1, V4> function4) {
+        return database().list(append(function1, List.of(function2, function3, function4)));
+    }
+
+    public <V1, V2, V3, V4> Row4<V1, V2, V3, V4> aggregate(SelectFunction1<T1, V1> function1, SelectFunction1<T1, V2> function2,
+                                                     SelectFunction1<T1, V3> function3, SelectFunction1<T1, V4> function4) {
+        return (Row4<V1, V2, V3, V4>) database().object(append(function1, List.of(function2, function3, function4)));
+    }
+
     public <N1 extends Number> N1 sum(SelectFunction1<T1, N1> function1) {
         return aggregate(Selects.sum(function1));
     }

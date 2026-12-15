@@ -6,15 +6,118 @@ public final class Selects {
     private Selects() {
     }
 
-    public static <N extends Number> N sum(N number) {
+    /*
+     * The value forms of sum, min and max - sum(r.amount()) inside a lambda - are markers the decoder recognises by name.
+     * They were declared as <N extends Number> N min(N), and a type variable accepts a lambda as readily as a number, so
+     * min(r -> r.amount()) was ambiguous between this and min(SelectFunction1). One overload per boxed number type keeps
+     * the result typed, and none of them can take a lambda. The Number overload is for any other Number, and is what
+     * code compiled against 2.0 calls: it has the same erasure as the generic method it replaces.
+     */
+    public static Integer sum(Integer number) {
         return number;
     }
 
-    public static <N extends Number> N max(N number) {
+    public static Long sum(Long number) {
         return number;
     }
 
-    public static <N extends Number> N min(N number) {
+    public static Double sum(Double number) {
+        return number;
+    }
+
+    public static Float sum(Float number) {
+        return number;
+    }
+
+    public static Short sum(Short number) {
+        return number;
+    }
+
+    public static Byte sum(Byte number) {
+        return number;
+    }
+
+    public static java.math.BigDecimal sum(java.math.BigDecimal number) {
+        return number;
+    }
+
+    public static java.math.BigInteger sum(java.math.BigInteger number) {
+        return number;
+    }
+
+    public static Number sum(Number number) {
+        return number;
+    }
+
+    public static Integer min(Integer number) {
+        return number;
+    }
+
+    public static Long min(Long number) {
+        return number;
+    }
+
+    public static Double min(Double number) {
+        return number;
+    }
+
+    public static Float min(Float number) {
+        return number;
+    }
+
+    public static Short min(Short number) {
+        return number;
+    }
+
+    public static Byte min(Byte number) {
+        return number;
+    }
+
+    public static java.math.BigDecimal min(java.math.BigDecimal number) {
+        return number;
+    }
+
+    public static java.math.BigInteger min(java.math.BigInteger number) {
+        return number;
+    }
+
+    public static Number min(Number number) {
+        return number;
+    }
+
+    public static Integer max(Integer number) {
+        return number;
+    }
+
+    public static Long max(Long number) {
+        return number;
+    }
+
+    public static Double max(Double number) {
+        return number;
+    }
+
+    public static Float max(Float number) {
+        return number;
+    }
+
+    public static Short max(Short number) {
+        return number;
+    }
+
+    public static Byte max(Byte number) {
+        return number;
+    }
+
+    public static java.math.BigDecimal max(java.math.BigDecimal number) {
+        return number;
+    }
+
+    public static java.math.BigInteger max(java.math.BigInteger number) {
+        return number;
+    }
+
+    public static Number max(Number number) {
         return number;
     }
 

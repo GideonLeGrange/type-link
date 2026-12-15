@@ -11,7 +11,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import static java.lang.String.format;
@@ -97,19 +99,77 @@ public final class SqlGenerator {
     }
 
     private SqlFragment generateQuery(SqlQuery query) {
+        var aliases = aliases(query);
         return text("SELECT ")
-                .plus(select(query.select()))
+                .plus(select(query.select(), aliases))
                 .plus(from(query.from()))
                 .plus(joins(query.joins()))
                 .plus(where(query.where()))
-                .plus(groupBy(query.groupBy()))
+                .plus(groupBy(query.groupBy(), aliases))
                 .plus(having(query.having()))
-                .plus(order(query.order()))
+                .plus(order(query.order(), aliases))
                 .plus(limit(query.limit()));
     }
 
-    private SqlFragment select(SqlSelect select) {
-        return (select.distinct() ? text("DISTINCT ") : SqlFragment.EMPTY).plus(column(select.columns()));
+    /**
+     * The selected columns that {@code GROUP BY} and {@code ORDER BY} name by an alias rather than repeat.
+     *
+     * <p>A grouped query may select only what it groups by, and a database decides that by comparing expressions.
+     * Every value is bound, so {@code (t - ?) / ?} in the select list and in the {@code GROUP BY} are two expressions
+     * with four parameters. H2 and MariaDB compare them by text and accept the query; PostgreSQL numbers parameters
+     * ({@code $1} to {@code $4}) and refuses it, because they differ. Naming the select column ({@code AS tl_1}) and
+     * grouping by the name is accepted by all three, so a grouped expression that equals a selected one and holds a
+     * bound value is written that way. Everything else is written as before: repeating an expression without bound
+     * values is fine everywhere. The alias must not be the name of a column of the query's tables, which a
+     * {@code tl_} prefix and a number make unlikely.
+     */
+    private Map<SqlColumn, String> aliases(SqlQuery query) {
+        var aliases = new HashMap<SqlColumn, String>();
+        var selected = switch (query.select().columns()) {
+            case SqlAll(List<SqlColumn> list) -> list;
+            case SqlColumn single -> List.of(single);
+        };
+        for (var i = 0; i < selected.size(); i++) {
+            var column = selected.get(i);
+            if (query.groupBy().groupBy().contains(column) && hasBoundValue(column)) {
+                aliases.putIfAbsent(column, quoter.quote("tl_" + (i + 1)));
+            }
+        }
+        return aliases;
+    }
+
+    private static boolean hasBoundValue(SqlColumn column) {
+        return switch (column) {
+            case SqlConstant _ -> true;
+            case SqlOperation operation -> hasBoundValue(operation.left()) || hasBoundValue(operation.right());
+            case SqlFunction function -> hasBoundValue(function.parameter());
+            case SqlConcat concat -> concat.parameters().stream().anyMatch(SqlGenerator::hasBoundValue);
+            case SqlEpochTime epochTime -> hasBoundValue(epochTime.column());
+            case SqlAll all -> all.columns().stream().anyMatch(SqlGenerator::hasBoundValue);
+            case SqlTable _, SqlTableColumn _, SqlSubSelect _ -> false;
+        };
+    }
+
+    private SqlFragment select(SqlSelect select, Map<SqlColumn, String> aliases) {
+        var columns = aliases.isEmpty()
+                ? column(select.columns())
+                : switch (select.columns()) {
+                    case SqlAll(List<SqlColumn> list) when !list.isEmpty() ->
+                            join(list.stream().map(c -> aliased(c, aliases)).toList(), ", ");
+                    case SqlColumn single -> aliased(single, aliases);
+                };
+        return (select.distinct() ? text("DISTINCT ") : SqlFragment.EMPTY).plus(columns);
+    }
+
+    private SqlFragment aliased(SqlColumn column, Map<SqlColumn, String> aliases) {
+        var alias = aliases.get(column);
+        return alias == null ? column(column) : column(column).plus(text(" AS " + alias));
+    }
+
+    /** The alias of an expression the select list names, or else the expression itself. */
+    private SqlFragment named(SqlColumn column, Map<SqlColumn, String> aliases) {
+        var alias = aliases.get(column);
+        return alias == null ? column(column) : text(alias);
     }
 
     public SqlFragment column(SqlColumn select) {
@@ -126,7 +186,23 @@ public final class SqlGenerator {
             case SqlConstant sqlConstant -> sqlConstant(sqlConstant);
             case SqlSubSelect sqlSubSelect -> sqlSubSelect(sqlSubSelect);
             case SqlConcat sqlConcat -> sqlConcat(sqlConcat);
+            case SqlEpochTime epochTime -> epochTime(epochTime);
         };
+    }
+
+    /**
+     * The dialect's expression for an epoch count, around the operand. The dialect deals in text, but the operand is a
+     * fragment that may carry bound values, so the dialect is handed a marker in its place and the text either side of
+     * the marker is kept.
+     */
+    private SqlFragment epochTime(SqlEpochTime epochTime) {
+        var marker = "\u0000operand\u0000";
+        var sql = dialect.epochTime(marker, epochTime.unit());
+        var at = sql.indexOf(marker);
+        if (at < 0 || sql.indexOf(marker, at + 1) >= 0) {
+            throw new SqlGenerateException(format("%s must use the operand of epochTime exactly once. BUG!", dialect));
+        }
+        return text(sql.substring(0, at)).plus(column(epochTime.column())).plus(text(sql.substring(at + marker.length())));
     }
 
     private SqlFragment sqlSubSelect(SqlSubSelect subSelect) {
@@ -172,12 +248,46 @@ public final class SqlGenerator {
         return text("AVG(").plus(column(avg.parameter())).plus(text(")"));
     }
 
+    /**
+     * An arithmetic operation, bracketed so that SQL evaluates it the way Java did.
+     *
+     * <p>The tree already has Java's grouping in it: {@code (a - b) / c} is a division whose left operand is a
+     * subtraction. Writing it out without brackets, as this once did, gave {@code a - b / c}, which SQL reads as
+     * {@code a - (b / c)}: a group-by on a time bucket then put every row in a group of its own. Brackets go where SQL
+     * would otherwise group differently: around a left operand that binds more loosely than the operator, and around a
+     * right operand that binds as loosely or more loosely, because the operators associate to the left. That second
+     * rule is what keeps {@code a - (b - c)} and {@code a * (b / c)} apart from {@code a - b - c} and {@code a * b / c},
+     * which differ under integer division. A negation is written {@code -1 * x}, so {@code -(a - b)} is bracketed by the
+     * same rule.
+     */
     private SqlFragment operation(SqlOperation operation) {
-        return switch (operation) {
-            case SqlAdd(SqlColumn left, SqlColumn right) -> column(left).plus(text(" + ")).plus(column(right));
-            case SqlSubtract(SqlColumn left, SqlColumn right) -> column(left).plus(text(" - ")).plus(column(right));
-            case SqlMultiply(SqlColumn left, SqlColumn right) -> column(left).plus(text(" * ")).plus(column(right));
-            case SqlDivide(SqlColumn left, SqlColumn right) -> column(left).plus(text(" / ")).plus(column(right));
+        var symbol = switch (operation) {
+            case SqlAdd _ -> "+";
+            case SqlSubtract _ -> "-";
+            case SqlMultiply _ -> "*";
+            case SqlDivide divide -> divide.isIntegral() ? dialect.integerDivision() : "/";
+            case SqlRemainder _ -> null;
+        };
+        if (symbol == null) {
+            // MOD(a, b) is written as a function on every supported database, so its operands need no brackets
+            return text("MOD(").plus(column(operation.left())).plus(text(", ")).plus(column(operation.right())).plus(text(")"));
+        }
+        var precedence = precedence(operation);
+        return operand(operation.left(), precedence(operation.left()) < precedence)
+                .plus(text(" " + symbol + " "))
+                .plus(operand(operation.right(), precedence(operation.right()) <= precedence));
+    }
+
+    private SqlFragment operand(SqlColumn operand, boolean bracket) {
+        return bracket ? text("(").plus(column(operand)).plus(text(")")) : column(operand);
+    }
+
+    /** How tightly an operand binds: higher binds tighter. Anything that is not an infix operation is atomic. */
+    private static int precedence(SqlColumn column) {
+        return switch (column) {
+            case SqlAdd _, SqlSubtract _ -> 1;
+            case SqlMultiply _, SqlDivide _ -> 2;
+            default -> 3;
         };
     }
 
@@ -379,10 +489,10 @@ public final class SqlGenerator {
                 : text(" WHERE ").plus(join(where.clauses().stream().map(this::clause).toList(), " AND "));
     }
 
-    private SqlFragment groupBy(SqlGroupBy groupBy) {
+    private SqlFragment groupBy(SqlGroupBy groupBy, Map<SqlColumn, String> aliases) {
         return groupBy.groupBy().isEmpty()
                 ? text("")
-                : text(" GROUP BY ").plus(join(groupBy.groupBy().stream().map(this::column).toList(), ", "));
+                : text(" GROUP BY ").plus(join(groupBy.groupBy().stream().map(c -> named(c, aliases)).toList(), ", "));
     }
 
     private SqlFragment having(SqlHaving having) {
@@ -391,11 +501,11 @@ public final class SqlGenerator {
                 : text(" HAVING ").plus(join(having.clause().stream().map(this::clause).toList(), " AND "));
     }
 
-    private SqlFragment order(SqlOrder order) {
+    private SqlFragment order(SqlOrder order, Map<SqlColumn, String> aliases) {
         return order.order().isEmpty()
                 ? text("")
                 : text(" ORDER BY ").plus(join(order.order().stream()
-                        .map(clause -> column(clause.column()).plus(text(clause.reverse() ? " DESC" : "")))
+                        .map(clause -> named(clause.column(), aliases).plus(text(clause.reverse() ? " DESC" : "")))
                         .toList(), ", "));
     }
 

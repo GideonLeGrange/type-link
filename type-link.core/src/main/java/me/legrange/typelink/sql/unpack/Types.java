@@ -18,6 +18,7 @@ final class Types {
             case SqlTableColumn sqlTableColumn -> sqlTableColumn.type();
             case SqlSubSelect subSelect -> typeFor(subSelect.select().select().columns());
             case SqlConcat _ -> String.class;
+            case SqlEpochTime _ -> Long.class;
         };
     }
 
@@ -32,7 +33,13 @@ final class Types {
     }
 
     private static Class<?> typeFor(SqlOperation column) {
-        return promote(column.left(), column.right());
+        return switch (column) {
+            // The bytecode said what type the division and remainder were done in. Promoting the operands would say
+            // the same for numbers, but an operand that is not a number, a nested division say, is better not guessed.
+            case SqlDivide(Class<?> type, _, _) when type != null -> type;
+            case SqlRemainder(Class<?> type, _, _) when type != null -> type;
+            default -> promote(column.left(), column.right());
+        };
     }
 
     /**
