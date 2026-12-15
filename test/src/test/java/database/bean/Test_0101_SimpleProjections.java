@@ -80,12 +80,15 @@ public final class Test_0101_SimpleProjections extends BeanDatabaseTest {
                 String.class, Double.class, LocalDate.class);
     }
 
+    // "Bob Jones" is two people: without the id the two could come in either order, and under a LIMIT, either
+    // could be the one kept. The comparison could not tell while every row equalled every other.
     @TestTemplate
     public void testSelectThreeColumnsWithLimit(TestDatabase testDb) throws SQLException {
         testListOfRow(testDb,
-                "SELECT name, age, email FROM Person ORDER BY name LIMIT 5",
+                "SELECT name, age, email FROM Person ORDER BY name, id LIMIT 5",
                 from(testDb, Person.class)
                         .orderBy(Person::getName)
+                        .thenBy(Person::getId)
                         .limit(5)
                         .list(Person::getName, Person::getAge, Person::getEmail),
                 String.class, Integer.class, String.class);
@@ -94,9 +97,10 @@ public final class Test_0101_SimpleProjections extends BeanDatabaseTest {
     @TestTemplate
     public void testSelectThreeColumnsWithLimitAndOffset(TestDatabase testDb) throws SQLException {
         testListOfRow(testDb,
-                "SELECT name, age, email FROM Person ORDER BY name LIMIT 3 OFFSET 2",
+                "SELECT name, age, email FROM Person ORDER BY name, id LIMIT 3 OFFSET 2",
                 from(testDb, Person.class)
                         .orderBy(Person::getName)
+                        .thenBy(Person::getId)
                         .limit(3, 2)
                         .list(Person::getName, Person::getAge, Person::getEmail),
                 String.class, Integer.class, String.class);

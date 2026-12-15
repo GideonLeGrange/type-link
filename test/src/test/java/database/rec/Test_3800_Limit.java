@@ -75,13 +75,14 @@ public final class Test_3800_Limit extends DatabaseTest {
                         SELECT Client.name, Person.email, Invoice.amount FROM Invoice
                         JOIN Client ON Invoice.clientId = Client.id
                         JOIN Person ON Client.id = Person.clientId
-                        ORDER BY Client.name, Person.email
+                        ORDER BY Client.name, Person.email, Invoice.id
                         LIMIT 5""",
                 from(testDb, Invoice.class)
                         .join(Client.class, (i, c) -> i.clientId().equals(c.id()))
                         .join(Person.class, (_, c, p) -> c.id().equals(p.clientId()))
                         .orderBy((_, c, _) -> c.name())
                         .thenBy((_, _, p) -> p.email())
+                        .thenBy((i, _, _) -> i.id())
                         .limit(5)
                         .list((_, c, _) -> c.name(), (_, _, p) -> p.email(), (i, _, _) -> i.amount()),
                 String.class, String.class, Double.class);
@@ -94,13 +95,15 @@ public final class Test_3800_Limit extends DatabaseTest {
                         SELECT Client.name, Person.name, Invoice.amount FROM Invoice
                         JOIN Client ON Invoice.clientId = Client.id
                         JOIN Person ON Client.id = Person.clientId
-                        ORDER BY Client.name, Invoice.amount
+                        ORDER BY Client.name, Invoice.amount, Invoice.id, Person.id
                         LIMIT 3 OFFSET 2""",
                 from(testDb, Invoice.class)
                         .join(Client.class, (i, c) -> i.clientId().equals(c.id()))
                         .join(Person.class, (_, c, p) -> c.id().equals(p.clientId()))
                         .orderBy((_, c, _) -> c.name())
                         .thenBy((i, _, _) -> i.amount())
+                        .thenBy((i, _, _) -> i.id())
+                        .thenBy((_, _, p) -> p.id())
                         .limit(3, 2)
                         .list((_, c, _) -> c.name(), (_, _, p) -> p.name(), (i, _, _) -> i.amount()),
                 String.class, String.class, Double.class);

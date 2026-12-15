@@ -159,6 +159,11 @@ db.from(Invoice.class)
      `Timestamp`.
    - `sql/unpack/Readers` reads columns per type, and `Unpack` collates them into objects or `RowN` via
      `TableMapper.assemble`.
+   - `RowN` are sealed; their only implementations are the package-private records in `RowValues`, made with
+     `Row2.of(...)` and friends (`Rows.makeRow` dispatches on size). Rows compare by value, position by position.
+     Until issue #5 they were `java.lang.reflect.Proxy` instances (which cannot implement a sealed interface) whose
+     `equals` compared a row with itself: every test that compared rows checked only their count. `Row.get(SelectFunction)`
+     never worked and is deprecated for removal.
 
 ## Conventions and how to change things
 
