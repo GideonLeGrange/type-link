@@ -37,17 +37,22 @@ public final class Test_7240_InstantZone extends DatabaseTest {
             "2026-12-01 10:15:30",
             "2026-12-01 10:15:40.500",
             "2026-07-16 23:59:59.999",
-            "1969-12-31 23:59:59.300");     // before 1970, with a fraction that must round down
+            "1969-12-31 23:59:59.300",      // before 1970, with a fraction that must round down
+            "2026-12-01 10:15:30.999999",   // a fraction that must not round up to the next second
+            "1969-12-31 23:59:59.999999");  // must count as -1, not 0
 
     private static final List<Instant> UTC = List.of(
             Instant.parse("2026-12-01T10:15:30Z"),
             Instant.parse("2026-12-01T10:15:40.500Z"),
             Instant.parse("2026-07-16T23:59:59.999Z"),
-            Instant.parse("1969-12-31T23:59:59.300Z"));
+            Instant.parse("1969-12-31T23:59:59.300Z"),
+            Instant.parse("2026-12-01T10:15:30.999999Z"),
+            Instant.parse("1969-12-31T23:59:59.999999Z"));
 
     @BeforeEach
     void rebuild(TestDatabase db) {
-        var type = product(db).equals("MariaDB") ? "DATETIME(3)" : "TIMESTAMP(3)";
+        // microseconds, the finest any of them stores, so the epoch arithmetic is checked at full precision
+        var type = product(db).equals("MariaDB") ? "DATETIME(6)" : "TIMESTAMP(6)";
         execute(db, "DROP TABLE IF EXISTS Clocked", "CREATE TABLE Clocked (id INT, time " + type + ")");
         for (var i = 0; i < WALL_CLOCK.size(); i++) {
             execute(db, "INSERT INTO Clocked VALUES (" + (i + 1) + ", '" + WALL_CLOCK.get(i) + "')");
@@ -89,7 +94,14 @@ public final class Test_7240_InstantZone extends DatabaseTest {
         sql(db).insert(new Clocked(99, written));
         assertThat(sql(db).from(Clocked.class).where(r -> r.id() == 99).list(r -> r.time().toEpochMilli()))
                 .containsExactly(written.toEpochMilli());
-        // read with plain SQL, the stored wall-clock time is the instant's in UTC
+        // read with plain SQL, outside type-link, the stored wall-clock time is the instant's in UTC
+        try (var con = db.getConnection(); var stmt = con.createStatement();
+             var rs = stmt.executeQuery("SELECT COUNT(*) FROM Clocked WHERE id = 99 AND time = '2026-03-04 05:06:07.890'")) {
+            rs.next();
+            assertThat(rs.getInt(1)).isEqualTo(1);
+        } catch (java.sql.SQLException e) {
+            throw new RuntimeException(e);
+        }
         assertThat(sql(db).from(Clocked.class).where(r -> r.id() == 99).list(Clocked::time)).containsExactly(written);
         assertThat(sql(db).from(Clocked.class)
                 .where(r -> r.time().equals(Instant.parse("2026-03-04T05:06:07.890Z"))).list(Clocked::id))

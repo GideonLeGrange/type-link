@@ -85,10 +85,12 @@ public interface Dialect {
             // TIMESTAMPDIFF between two DATETIMEs is wall-clock arithmetic, with no time zone involved. UNIX_TIMESTAMP,
             // used up to 2.1, read the column in the session's zone and was NULL before 1970. TIMESTAMPDIFF truncates
             // toward zero, so the count is taken in microseconds and floored, which rounds down before 1970 as Java does.
-            var micros = "TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', " + operand + ")";
+            // A division here is rounded to div_precision_increment decimals (4 by default) before FLOOR sees it, so
+            // micros / 1000000 turns .999999 into 1.0000. Each step divides by 1000, which needs only 3 decimals.
+            var millis = "FLOOR(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', " + operand + ") / 1000)";
             return switch (unit) {
-                case SECONDS -> "FLOOR(" + micros + " / 1000000)";
-                case MILLISECONDS -> "FLOOR(" + micros + " / 1000)";
+                case SECONDS -> "FLOOR(" + millis + " / 1000)";
+                case MILLISECONDS -> millis;
             };
         }
 

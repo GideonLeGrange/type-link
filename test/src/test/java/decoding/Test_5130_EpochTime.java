@@ -35,7 +35,7 @@ class Test_5130_EpochTime {
         var db = new CapturingDatabase();
         db.from(Sample.class).list(s -> s.time().getEpochSecond());
 
-        assertEquals("FLOOR(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', Sample.time) / 1000000)", projection(db, Dialect.MARIADB));
+        assertEquals("FLOOR(FLOOR(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', Sample.time) / 1000) / 1000)", projection(db, Dialect.MARIADB));
         assertEquals("CAST(FLOOR(EXTRACT(EPOCH FROM Sample.time)) AS BIGINT)", projection(db, Dialect.POSTGRESQL));
         assertEquals("CAST(FLOOR(EXTRACT(EPOCH FROM Sample.time)) AS BIGINT)", projection(db, Dialect.H2));
     }
@@ -67,7 +67,7 @@ class Test_5130_EpochTime {
 
         var sql = SqlGenerator.generate(db.captured(), IdentifierQuoter.NONE, Dialect.MARIADB);
         // grouped by the select column's alias: see Test_5110_ArithmeticGrouping.aGroupingWithBoundValuesNamesTheSelectColumn
-        assertEquals("SELECT (FLOOR(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', Sample.time) / 1000000) - ?) DIV ? AS tl_1 FROM Sample GROUP BY tl_1", sql.sql());
+        assertEquals("SELECT (FLOOR(FLOOR(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', Sample.time) / 1000) / 1000) - ?) DIV ? AS tl_1 FROM Sample GROUP BY tl_1", sql.sql());
         assertEquals(List.of(from, bucket), sql.params());
     }
 

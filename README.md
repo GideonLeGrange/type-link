@@ -153,7 +153,7 @@ of them. Where it differs, it comes from a `Dialect`:
 | | `Dialect.H2` | `Dialect.MARIADB` (also MySQL) | `Dialect.POSTGRESQL` | `Dialect.DEFAULT` |
 |---|---|---|---|---|
 | `int`/`long` division | `a / b` | `a DIV b` | `a / b` | `a / b` |
-| `getEpochSecond()` | `EXTRACT(EPOCH FROM t)` | `TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', t)` | `EXTRACT(EPOCH FROM t)` | refused |
+| `getEpochSecond()` | `EXTRACT(EPOCH FROM t)` | `TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', t)`, divided down | `EXTRACT(EPOCH FROM t)` | refused |
 | `FULL OUTER JOIN` | yes | refused | yes | yes |
 
 (The epoch expressions are rounded down, as Java rounds them, and corrected by the instant zone's offset; see

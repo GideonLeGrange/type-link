@@ -270,7 +270,8 @@ db.from(Invoice.class)
   in the zone, so the readers take a `ZoneOffset` (`Readers.getReaders(mapper, column, zone)`; the zone-less overloads,
   which the test harness uses for its control SQL, mean UTC). `Dialect.epochTime` is zone-free - the count as if the
   wall-clock time were UTC (`EXTRACT(EPOCH FROM t)` on H2/PostgreSQL, `TIMESTAMPDIFF(MICROSECOND, '1970-01-01
-  00:00:00', t)` floored on MariaDB) - and `SqlGenerator.epochTime` subtracts the zone's offset as a literal. Up to 2.1
+  00:00:00', t)` divided by 1000 and floored twice on MariaDB, because MariaDB rounds a division to 4 decimals
+  before `FLOOR`, so `/ 1000000` turned `.999999` into the next second) - and `SqlGenerator.epochTime` subtracts the zone's offset as a literal. Up to 2.1
   the JVM's zone was used for binding/reading and the session's for epoch counts (`UNIX_TIMESTAMP`, casts to
   `TIMESTAMPTZ`), which needed `forceConnectionTimeZoneToSession=true` on MariaDB and broke against UTC-stored data
   (FiveNines/HeliORM) on a non-UTC JVM. Columns *with* a zone (MariaDB `TIMESTAMP`, `TIMESTAMPTZ`) still convert
