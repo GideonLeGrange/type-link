@@ -39,14 +39,14 @@ db.from(Invoice.class)
   Maven reuses the debug-bearing classes and the profile tests nothing. CI (`.github/workflows/build.yml`) runs both
   the normal and `no-debug-info` builds.
 - To release: `mvn -P release deploy`. It is GPG-signed and staged on the Central Portal with `autoPublish=false`.
-- As of 2.1.0 (2026-12), the suite has 939 tests and all pass on H2. With `TEST_DATABASES=all` it has 2383 (H2,
+- As of 2.1.0 (2026-12), the suite has 959 tests and all pass on H2. With `TEST_DATABASES=all` it has 2411 (H2,
   MariaDB 10.5, PostgreSQL 16), and one fails on MariaDB: `Test_4100_SubQueryGaps.testSubQueryWithLimitInWhere`,
   because MariaDB does not support `LIMIT` inside an `IN` sub-query. It failed in 2.0 as well.
 - Time zones: run with `-DargLine=-Duser.timezone=America/New_York` (or `Africa/Johannesburg`) to check that epoch
   counts agree with how `Instant`s are stored; the suite passes in UTC and both of those, on all three databases. CI
   has a job for New York (H2 only). The MariaDB test URL carries `forceConnectionTimeZoneToSession=true`, the setting
   users need too (see README "Databases and dialects").
-- `-P no-debug-info` also passes (939 tests, 2 skipped). A local variable declared inside a lambda body has no slot
+- `-P no-debug-info` also passes (959 tests, 2 skipped). A local variable declared inside a lambda body has no slot
   entry without a `LocalVariableTable`, so `BytecodeParser.local` makes one on the first store; before that,
   `Test_6040_LocalVariablesInLambdaBody` threw a `NullPointerException` there, on `main` too.
 
@@ -182,6 +182,15 @@ db.from(Invoice.class)
      (`me.legrange.typelink.SqlDatabase`) at `DEBUG` before it runs.
    - `sql/unpack/Readers` reads columns per type, and `Unpack` collates them into objects or `RowN` via
      `TableMapper.assemble`.
+   - `RowN` are sealed; their only implementations are the package-private records in `RowValues`, made with
+     `Row2.of(...)` and friends (`Rows.makeRow` dispatches on size). Rows compare by value, position by position.
+     Until issue #5 they were `java.lang.reflect.Proxy` instances (which cannot implement a sealed interface) whose
+     `equals` compared a row with itself: every test that compared rows checked only their count. `Row.get(SelectFunction)`
+     never worked and is deprecated for removal.
+   - A whole-row select lists its tables in `Link.tables()` order. That walks the chain back to the `FROM` and
+     reverses the result, so a multi-table `FromLink`'s types are added reversed; until issue #6 they were not, and
+     `from(A, B).list()` selected `B, A`. Lambda parameters never used `tables()`: `Context.types()` comes from
+     `QueryParser.types(list)`, which is why the `WHERE` was right all along.
 
 ## Conventions and how to change things
 
@@ -258,10 +267,6 @@ db.from(Invoice.class)
   `forceConnectionTimeZoneToSession=true` or matching server/JVM zones. A probe across zones showed `TIMESTAMPDIFF`
   from `FROM_UNIXTIME(0)` is wrong across DST, and plain `EXTRACT(EPOCH FROM t)` on PostgreSQL/H2 treats the column as
   UTC. MariaDB's `UNIX_TIMESTAMP` is NULL before 1970.
-- **Bug, not yet fixed: a multi-table `from(A, B[, C[, D]]).list()` selects the tables reversed.** `Link.tables()`
-  walks the chain right-to-left and reverses the result, which also reverses the types inside one multi-table
-  `FromLink`, so the whole-row select lists `B, A` (or `D, C, B, A`) while the `WHERE` resolves correctly. A `join`
-  chain is unaffected. It was on 2.0 too.
 - **A captured variable is a bound constant everywhere a value lambda is read**, including as an operand of arithmetic
   (`c.id() * bump`) in a projection, a `where`, an `orderBy` and a `setExpr`. `ColumnResolver.column` takes an `Argument`
   for a table only when `isRowParameter()`, and `columns(Context, Lambda)` binds the lambda's captured values the way

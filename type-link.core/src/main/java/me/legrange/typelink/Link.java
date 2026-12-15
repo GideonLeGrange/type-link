@@ -49,11 +49,14 @@ public abstract sealed class Link permits AndClause, DistinctClause, FromClause,
 
     /** The tables of the query as far as this link, in the order they appear in FROM and JOIN. */
     public final List<Class<?>> tables() {
+        // The chain is walked from its end back to the FROM, so the tables are collected last first and the list is
+        // reversed at the end. A FROM can name several tables; they are added last first too, or the final reversal
+        // turns from(A, B) into B, A - which is what a whole-row select of a multi-table FROM listed until issue #6.
         var res = new ArrayList<Class<?>>();
         var link = this;
         do {
             if (link instanceof FromLink from) {
-                res.addAll(from.types());
+                res.addAll(from.types().reversed());
             } else if (link instanceof JoinLink join) {
                 res.add(join.type());
             }

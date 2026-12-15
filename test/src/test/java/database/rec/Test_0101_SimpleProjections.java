@@ -79,12 +79,15 @@ public final class Test_0101_SimpleProjections extends DatabaseTest {
                 String.class, Double.class, LocalDate.class);
     }
 
+    // "Bob Jones" is two people: without the id the two could come in either order, and under a LIMIT, either
+    // could be the one kept. The comparison could not tell while every row equalled every other.
     @TestTemplate
     public void testSelectThreeColumnsWithLimit(TestDatabase testDb) throws SQLException {
         testListOfRow(testDb,
-                "SELECT name, age, email FROM Person ORDER BY name LIMIT 5",
+                "SELECT name, age, email FROM Person ORDER BY name, id LIMIT 5",
                 from(testDb, Person.class)
                         .orderBy(Person::name)
+                        .thenBy(Person::id)
                         .limit(5)
                         .list(Person::name, Person::age, Person::email),
                 String.class, Integer.class, String.class);
@@ -93,9 +96,10 @@ public final class Test_0101_SimpleProjections extends DatabaseTest {
     @TestTemplate
     public void testSelectThreeColumnsWithLimitAndOffset(TestDatabase testDb) throws SQLException {
         testListOfRow(testDb,
-                "SELECT name, age, email FROM Person ORDER BY name LIMIT 3 OFFSET 2",
+                "SELECT name, age, email FROM Person ORDER BY name, id LIMIT 3 OFFSET 2",
                 from(testDb, Person.class)
                         .orderBy(Person::name)
+                        .thenBy(Person::id)
                         .limit(3, 2)
                         .list(Person::name, Person::age, Person::email),
                 String.class, Integer.class, String.class);
@@ -162,7 +166,7 @@ public final class Test_0101_SimpleProjections extends DatabaseTest {
                 from(testDb, Person.class)
                         .orderBy(Person::name)
                         .list(Person::name, Person::email, p -> p.name() + " <" + p.email() + ">"),
-                 String.class);
+                 String.class, String.class, String.class);
 
     }
 }
