@@ -9,7 +9,7 @@ package me.legrange.typelink;
  * row is one of the records behind {@code Row1.of(...)} to {@code Row4.of(...)}: the interfaces are sealed, so this
  * holds for every row there is. A column whose value is an array is compared by identity, as a record compares one.
  *
- * <p>Before 2.2 rows were dynamic proxies, whose {@code equals} compared a row with itself and so said that any two
+ * <p>Before 2.1 rows were dynamic proxies, whose {@code equals} compared a row with itself and so said that any two
  * rows were equal, and whose {@code hashCode} threw. A proxy cannot implement a sealed interface, which is why these
  * were not sealed.
  */
@@ -28,7 +28,7 @@ public sealed interface Row permits Row1, Row2, Row3, Row4 {
      * @deprecated read the row's values with {@code v1()} to {@code v4()} or {@link #get(int)}.
      * @throws UnsupportedOperationException always
      */
-    @Deprecated(since = "2.2", forRemoval = true)
+    @Deprecated(since = "2.1", forRemoval = true)
     default Object get(SelectFunction function) {
         throw new UnsupportedOperationException("Row.get(SelectFunction) is not supported; use v1()..v4() or get(int)");
     }

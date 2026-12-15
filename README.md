@@ -211,6 +211,14 @@ These change the behaviour of existing code:
   (`Long min(Long)`, `Integer min(Integer)`, `BigDecimal min(BigDecimal)`, …) instead of one
   generic `<N extends Number> N min(N)`, so that `min(m -> m.minimum())` compiles. Code compiled
   against 2.0 still runs. Generic code that passes an `N extends Number` now gets `Number` back.
+- **Rows compare by value.** Two `Row2`s (and so on) are equal when their values are equal
+  position by position, and equal rows have equal hash codes. In 2.0 any row equalled any object
+  and `hashCode` threw. `Row1` to `Row4` are now sealed, so code outside type-link can no longer
+  implement them; create rows with `Row2.of(a, b)` and its siblings. `Row.get(SelectFunction)`
+  never worked and is deprecated for removal.
+- **A multi-table `from` returns its tables in order.** `from(Invoice.class, Client.class).list()`
+  gave rows whose `v1()` was the `Client` in 2.0; it is now the `Invoice`. A `join` chain was
+  always right.
 
 ## Changing data
 
