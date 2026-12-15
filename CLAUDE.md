@@ -164,6 +164,10 @@ db.from(Invoice.class)
      Until issue #5 they were `java.lang.reflect.Proxy` instances (which cannot implement a sealed interface) whose
      `equals` compared a row with itself: every test that compared rows checked only their count. `Row.get(SelectFunction)`
      never worked and is deprecated for removal.
+   - A whole-row select lists its tables in `Link.tables()` order. That walks the chain back to the `FROM` and
+     reverses the result, so a multi-table `FromLink`'s types are added reversed; until issue #6 they were not, and
+     `from(A, B).list()` selected `B, A`. Lambda parameters never used `tables()`: `Context.types()` comes from
+     `QueryParser.types(list)`, which is why the `WHERE` was right all along.
 
 ## Conventions and how to change things
 
