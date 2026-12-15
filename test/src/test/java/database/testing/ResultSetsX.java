@@ -61,6 +61,7 @@ final class ResultSetsX {
             case SqlTableColumn sqlTableColumn -> sqlTableColumn.type();
             case SqlSubSelect subSelect -> typeFor(subSelect.select().select().columns());
             case SqlConcat _ -> String.class;
+            case SqlEpochTime _ -> Long.class;
         };
     }
 

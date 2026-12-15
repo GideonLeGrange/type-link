@@ -26,7 +26,10 @@ public final class TestContainerDatabase implements TestDatabase {
 
     private HikariDataSource getDataSource() {
         var config = new HikariConfig();
-        config.setJdbcUrl(container.getJdbcUrl() + "?useSSL=false&serverTimezone=UTC");
+        // forceConnectionTimeZoneToSession makes the MariaDB driver set the session time zone to the JVM's, which is
+        // the zone it binds and reads times in. Without it the session keeps the server's zone, and SQL that reads a
+        // DATETIME as a point in time (getEpochSecond) is out by the difference. PostgreSQL's driver does this anyway.
+        config.setJdbcUrl(container.getJdbcUrl() + "?useSSL=false&serverTimezone=UTC&forceConnectionTimeZoneToSession=true");
         config.setUsername(container.getUsername());
         config.setPassword(container.getPassword());
         config.setMaximumPoolSize(5); // Max number of connections in the pool

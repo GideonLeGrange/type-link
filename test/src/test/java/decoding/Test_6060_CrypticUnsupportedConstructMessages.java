@@ -15,30 +15,25 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Some Java constructs have no SQL translation and never will - modulo, bitwise operators, {@code
- * switch}, a varargs call, a ternary yielding an arbitrary (non 0/1) value. Refusing them is correct.
- * The problem is how: every one of these goes through {@link BytecodeParser#bug} - the same path used
- * for an actual internal defect - so the user is told "BUG!" for a deliberate, permanent limitation,
- * and the message quotes raw JVM terms ({@code IREM}, {@code LOOKUPSWITCH}, {@code ANEWARRAY}, "jump")
- * that mean nothing to someone who only ever wrote a lambda.
- *
- * <p><b>These tests currently fail</b>: today's messages say "BUG!" and leak exactly the internal
- * terms asserted against below. They are written against the fix - clear, non-BUG wording that names
- * the construct in terms a query author recognises - not against today's wording.
+ * Some Java constructs have no SQL translation - floating-point modulo, bitwise operators, {@code
+ * switch}, a varargs call, a ternary yielding an arbitrary (non 0/1) value. Refusing them is correct,
+ * but the refusal must say so in terms a query author recognises, not with "BUG!" and raw JVM terms
+ * ({@code DREM}, {@code LOOKUPSWITCH}, {@code ANEWARRAY}, "jump"). Integer modulo is translated to
+ * {@code MOD} since 2.1; see {@code Test_5120_IntegerDivisionAndModulo}.
  */
 class Test_6060_CrypticUnsupportedConstructMessages {
 
-    private record Numbers(int count) {
+    private record Numbers(int count, double ratio) {
     }
 
     @Test
-    void moduloIsRefusedWithAClearMessage() throws IOException {
+    void floatingPointModuloIsRefusedWithAClearMessage() throws IOException {
         @SuppressWarnings("unused")
-        SelectFunction1<Numbers, ?> unused = n -> n.count() % 3 == 0;
+        SelectFunction1<Numbers, ?> unused = n -> n.ratio() % 3.0 == 0.0;
 
-        var message = decodeAndCaptureMessage("moduloIsRefusedWithAClearMessage");
+        var message = decodeAndCaptureMessage("floatingPointModuloIsRefusedWithAClearMessage");
 
-        assertNotCryptic(message, "IREM", "opcode");
+        assertNotCryptic(message, "DREM", "opcode");
         assertTrue(message.contains("%"), "expected the message to name modulo (%), got: " + message);
     }
 

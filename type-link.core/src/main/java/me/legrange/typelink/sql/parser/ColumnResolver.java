@@ -269,7 +269,9 @@ final class ColumnResolver {
             case Add(_, Value left, Value right) -> new SqlAdd(column(context, left), column(context, right));
             case Subtract(_, Value left, Value right) -> new SqlSubtract(column(context, left), column(context, right));
             case Multiply(_, Value left, Value right) -> new SqlMultiply(column(context, left), column(context, right));
-            case Divide(_, Value left, Value right) -> new SqlDivide(column(context, left), column(context, right));
+            // The type goes along: Java's int and long division truncates, and the dialect has to know to do the same.
+            case Divide(Class<?> type, Value left, Value right) -> new SqlDivide(type, column(context, left), column(context, right));
+            case Remainder(Class<?> type, Value left, Value right) -> new SqlRemainder(type, column(context, left), column(context, right));
         };
     }
 
@@ -313,7 +315,26 @@ final class ColumnResolver {
     private static SqlColumn functionOperator(Context context, FunctionOperator op) {
         return switch (op) {
             case Concat concat -> new SqlConcat(concat.values().stream().map(value -> column(context, value)).toList());
+            case EpochTime(Value value, EpochTime.Unit unit) -> epochTime(column(context, value), unit);
         };
+    }
+
+    /**
+     * An epoch count of a column, or of a value the lambda captured. A captured {@code Instant} is counted here, in Java,
+     * and bound as a number: there is no column to read, and it spares the database a conversion whose answer depends
+     * on its session time zone.
+     */
+    private static SqlColumn epochTime(SqlColumn column, EpochTime.Unit unit) {
+        if (column instanceof SqlConstant(java.time.Instant instant)) {
+            return new SqlConstant(switch (unit) {
+                case SECONDS -> instant.getEpochSecond();
+                case MILLISECONDS -> instant.toEpochMilli();
+            });
+        }
+        return new SqlEpochTime(column, switch (unit) {
+            case SECONDS -> SqlEpochTime.Unit.SECONDS;
+            case MILLISECONDS -> SqlEpochTime.Unit.MILLISECONDS;
+        });
     }
 
     private static SqlColumn columnForField(Context context, InstanceFieldReference fi) {

@@ -21,6 +21,13 @@ public sealed interface Limit2<T1, T2> extends Clause permits And2, Distinct2, F
                                             SelectFunction2<T1, T2, V2> function2,
                                             SelectFunction2<T1, T2, V3> function3)  throws QueryException;
 
+    /** Four columns of each row: a computed value and three aggregates of a group, say. */
+    <V1, V2, V3, V4> List<Row4<V1, V2, V3, V4>> list(SelectFunction2<T1, T2, V1> function1, SelectFunction2<T1, T2, V2> function2,
+                                                     SelectFunction2<T1, T2, V3> function3, SelectFunction2<T1, T2, V4> function4) throws QueryException;
+
+    <V1, V2, V3, V4> Row4<V1, V2, V3, V4> aggregate(SelectFunction2<T1, T2, V1> function1, SelectFunction2<T1, T2, V2> function2,
+                                                     SelectFunction2<T1, T2, V3> function3, SelectFunction2<T1, T2, V4> function4) throws QueryException;
+
     <N1 extends Number> N1 sum(SelectFunction2<T1, T2, N1> function1)  throws QueryException;
 
     @SuppressWarnings("unused")

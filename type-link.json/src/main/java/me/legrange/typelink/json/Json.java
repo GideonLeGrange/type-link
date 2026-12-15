@@ -125,6 +125,7 @@ public final class Json {
                 case "SqlTableColumn" -> context.deserialize(data, SqlTableColumn.class);
                 case "SqlSubSelect" -> context.deserialize(data, SqlSubSelect.class);
                 case "SqlConcat" -> context.deserialize(data, SqlConcat.class);
+                case "SqlEpochTime" -> context.deserialize(data, SqlEpochTime.class);
                 // SqlFunction implementations
                 case "SqlAvg" -> context.deserialize(data, SqlAvg.class);
                 case "SqlCount" -> context.deserialize(data, SqlCount.class);
@@ -135,6 +136,7 @@ public final class Json {
                 case "SqlAdd" -> context.deserialize(data, SqlAdd.class);
                 case "SqlDivide" -> context.deserialize(data, SqlDivide.class);
                 case "SqlMultiply" -> context.deserialize(data, SqlMultiply.class);
+                case "SqlRemainder" -> context.deserialize(data, SqlRemainder.class);
                 case "SqlSubtract" -> context.deserialize(data, SqlSubtract.class);
                 default -> throw new JsonParseException("Unknown SqlColumn type: " + typeName);
             };
@@ -234,9 +236,9 @@ public final class Json {
             // Try each type in order based on the typename
             return switch (typeName) {
                 // SqlColumn types (excluding SqlConstant which has its own adapter)
-                case "SqlAll", "SqlTable", "SqlTableColumn", "SqlSubSelect", "SqlConcat",
+                case "SqlAll", "SqlTable", "SqlTableColumn", "SqlSubSelect", "SqlConcat", "SqlEpochTime",
                      "SqlAvg", "SqlCount", "SqlMax", "SqlMin", "SqlSum",
-                     "SqlAdd", "SqlDivide", "SqlMultiply", "SqlSubtract" -> 
+                     "SqlAdd", "SqlDivide", "SqlMultiply", "SqlRemainder", "SqlSubtract" -> 
                     context.deserialize(json, SqlColumn.class);
                 // SqlValue types  
                 case "SqlList" -> context.deserialize(json, SqlValue.class);

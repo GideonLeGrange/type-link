@@ -31,6 +31,10 @@ jobs:
             profile: ''
           - name: test (no debug information)
             profile: '-P no-debug-info'
+          # The JVM's zone decides how a time without a zone is stored and read, and getEpochSecond() must agree
+          # with it. UTC hides a mistake there, so one build runs in a zone with an offset and daylight saving.
+          - name: test (JVM in America/New_York)
+            profile: '-DargLine=-Duser.timezone=America/New_York'
 
     steps:
       - name: Check out

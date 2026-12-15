@@ -402,6 +402,8 @@ public final class BytecodeParser {
             case FMUL -> new Multiply(Float.class, pop(), right);
             case FDIV -> new Divide(Float.class, pop(), right);
             case FNEG -> new Negate(Float.class, right);
+            // MOD() takes integers on PostgreSQL, and only the integer remainder has the same sign rule everywhere
+            case FREM, DREM -> throw unsupported("% on a float or double");
             case DADD -> new Add(Double.class, pop(), right);
             case DMUL -> new Multiply(Double.class, pop(), right);
             case DSUB -> new Subtract(Double.class, pop(), right);
@@ -413,7 +415,7 @@ public final class BytecodeParser {
             case IDIV -> new Divide(Integer.class, pop(), right);
             case INEG -> new Negate(Integer.class, right);
             case ISHL -> throw unsupported("<<");
-            case IREM -> throw unsupported("%");
+            case IREM -> new Remainder(Integer.class, pop(), right);
             case ISHR -> throw unsupported(">>");
             case IUSHR -> throw unsupported(">>>");
             case IAND -> throw unsupported("&");
@@ -424,6 +426,7 @@ public final class BytecodeParser {
             case LMUL -> new Multiply(Long.class, pop(), right);
             case LDIV -> new Divide(Long.class, pop(), right);
             case LNEG -> new Negate(Long.class, right);
+            case LREM -> new Remainder(Long.class, pop(), right);
             case LSHL -> throw unsupported("<<");
             case LSHR -> throw unsupported(">>");
             case LUSHR -> throw unsupported(">>>");

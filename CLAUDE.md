@@ -20,7 +20,7 @@ db.from(Invoice.class)
 
 - **Java 25** (`maven.compiler.source/target` 25, not `release`). It uses preview-free JDK 25 features: the ClassFile
   API, `_` unnamed variables, record patterns, and sealed hierarchies everywhere.
-- Maven multi-module, groupId `me.legrange.typelink`, version in root `pom.xml` (currently 2.0.0). Apache 2.0.
+- Maven multi-module, groupId `me.legrange.typelink`, version in root `pom.xml` (currently 2.1.0). Apache 2.0.
 
 | module | contents |
 |---|---|
@@ -39,10 +39,14 @@ db.from(Invoice.class)
   Maven reuses the debug-bearing classes and the profile tests nothing. CI (`.github/workflows/build.yml`) runs both
   the normal and `no-debug-info` builds.
 - To release: `mvn -P release deploy`. It is GPG-signed and staged on the Central Portal with `autoPublish=false`.
-- As of 2026-12, the suite has 887 tests and all pass on H2. With `TEST_DATABASES=all` it has 2283 (H2, MariaDB 10.5,
-  PostgreSQL 16), and one fails on MariaDB: `Test_4100_SubQueryGaps.testSubQueryWithLimitInWhere`, because MariaDB
-  does not support `LIMIT` inside an `IN` sub-query. It fails on `main` as well.
-- `-P no-debug-info` also passes (887 tests, 2 skipped). A local variable declared inside a lambda body has no slot
+- As of 2.1.0 (2026-12), the suite has 939 tests and all pass on H2. With `TEST_DATABASES=all` it has 2383 (H2,
+  MariaDB 10.5, PostgreSQL 16), and one fails on MariaDB: `Test_4100_SubQueryGaps.testSubQueryWithLimitInWhere`,
+  because MariaDB does not support `LIMIT` inside an `IN` sub-query. It failed in 2.0 as well.
+- Time zones: run with `-DargLine=-Duser.timezone=America/New_York` (or `Africa/Johannesburg`) to check that epoch
+  counts agree with how `Instant`s are stored; the suite passes in UTC and both of those, on all three databases. CI
+  has a job for New York (H2 only). The MariaDB test URL carries `forceConnectionTimeZoneToSession=true`, the setting
+  users need too (see README "Databases and dialects").
+- `-P no-debug-info` also passes (939 tests, 2 skipped). A local variable declared inside a lambda body has no slot
   entry without a `LocalVariableTable`, so `BytecodeParser.local` makes one on the first store; before that,
   `Test_6040_LocalVariablesInLambdaBody` threw a `NullPointerException` there, on `main` too.
 
@@ -68,12 +72,16 @@ db.from(Invoice.class)
     across all four arities, in both `LinkN` and the relevant sealed interfaces.
 - **Terminal operations**:
   - `list()` returns rows, or `RowN<T1..TN>` for multiple tables.
-  - `list(f1[, f2[, f3]])` returns projections, as `V1` or `Row2`/`Row3`.
+  - `list(f1[, f2[, f3[, f4]]])` returns projections, as `V1` or `Row2`/`Row3`/`Row4`, at every arity (four functions
+    on arities 1-3 since 2.1). `aggregate(...)` likewise takes up to four.
   - Aggregates: `sum/min/max/avg/count()/count(f)/aggregate(...)`. They run SQL and return the first row.
 - **Clauses**: `where`, `and`, `or`, `join/leftJoin/rightJoin/fullJoin`, `groupBy` (up to 3 at once),
   `having`, `orderBy/orderByDescending/thenBy/thenByDescending`, `limit(n[, offset])`, `distinct()`.
 - Inside `having`/`list` lambdas, use the static helpers in `Selects` (`sum(x)`, `count(row)`, `avg(x)`…). They are
-  markers the decoder recognises, not real computations.
+  markers the decoder recognises **by name** (`Static.selects`), not real computations. The value forms of
+  `sum`/`min`/`max` are one overload per boxed number type plus `Number xxx(Number)` (the erasure of 2.0's generic
+  `<N extends Number> N min(N)`, kept for binary compatibility). A generic value form would make `min(r -> r.x())`
+  ambiguous with the `SelectFunctionN` form again.
 - **Sub-queries**: write `db.from(...)...` inside a lambda. The decoder sees calls on a `Database`/`Clause` and
   rebuilds the chain (`SubQueryParser.buildChain`, which matches by method name). Correlated references to the outer
   row work.
@@ -131,6 +139,10 @@ db.from(Invoice.class)
      and `%`/`_` in it are not escaped.
    - `LocalDate`/`LocalDateTime`/`LocalTime`/`Instant`: `isAfter`, `isBefore`, `equals`. `Date`: `before`, `after`,
      `equals`.
+   - `Instant.getEpochSecond()`/`toEpochMilli()` become `EpochTime` -> `SqlEpochTime`, whose SQL comes from
+     `Dialect.epochTime` (the generator hands the dialect a marker for the operand, because the operand is a fragment
+     with bound values). On a captured `Instant` the count is taken in Java (`ColumnResolver.epochTime`).
+     `Dialect.DEFAULT` refuses it.
    - `Collection.contains` and `Map.containsKey/containsValue` become `IN`.
    - `Optional.isPresent/isEmpty` become `IS [NOT] NULL`, and `Optional.get()` unwraps.
    - Number `xxxValue()`/`valueOf`, `List.of`, and `Selects.*`.
@@ -138,8 +150,11 @@ db.from(Invoice.class)
      `BigDecimal`.
    - `+ - * /` and unary minus work. String `+` becomes `CONCAT(...)`. `== null` / `!= null` work. Block-bodied
      lambdas with local variables work.
-   - Refused with a `DecoderException`: `instanceof`, `%`, bitwise operators and shifts, `switch`, varargs, and a
-     ternary that yields a non-boolean.
+   - Integer `%` (`IREM`/`LREM`) becomes `Remainder` -> `SqlRemainder`, written `MOD(a, b)` on every database.
+   - `Divide` and `SqlDivide` carry the Java type from the opcode (`IDIV` -> `Integer`, `LDIV` -> `Long`, ...).
+     `SqlDivide.isIntegral()` makes the generator write `Dialect.integerDivision()` (`DIV` on MariaDB) instead of `/`.
+   - Refused with a `DecoderException`: `instanceof`, `%` on `float`/`double`, bitwise operators and shifts, `switch`,
+     varargs, and a ternary that yields a non-boolean.
 5. **SQL model** (`sql/parser/`):
    - `QueryParser.parseChain(Link, TableMapper)` walks the chain and builds `sql/structure/SqlQuery`.
    - `ColumnResolver` turns a `Value` into a `SqlColumn`. `ClauseBuilder` turns a `Value` into a `SqlClause`/`SqlPart`.
@@ -151,12 +166,20 @@ db.from(Invoice.class)
 6. **SQL text** (`sql/generator/SqlGenerator`):
    - Produces a `SqlFragment` with SQL containing `?` placeholders, plus the bound params. All values are bound;
      only identifiers and the `LIMIT`/`OFFSET` ints are literal text.
+   - Arithmetic is bracketed by precedence (`SqlGenerator.operation`): a left operand that binds more loosely than
+     its operator, and a right operand that binds as loosely or more loosely. Before 2.1 there were none, and
+     `(a - b) / c` came out as `a - b / c`.
+   - A select-list expression that is also in `GROUP BY` and contains a bound value is written `expr AS tl_N`, and
+     `GROUP BY`/`ORDER BY` name `tl_N` (`SqlGenerator.aliases`). PostgreSQL does not accept `(x - $1) / $2` in the
+     select list as the same expression as `(x - $3) / $4` in the `GROUP BY`. H2 refuses positional `GROUP BY 1`,
+     which is why an alias is used.
    - Whole-row selects list every column explicitly in mapper order. Rows are read **by position**.
    - Identifiers go through `IdentifierQuoter`. `IdentifierMode.AUTO` (the default) quotes only non-plain names and
      a conservative reserved-word list. The quote string comes from `DatabaseMetaData`.
 7. **Execution and unpacking**:
    - `SqlDatabase.query` runs a `PreparedStatement` and binds values. `java.util.Date` and `Instant` are bound as
-     `Timestamp`.
+     `Timestamp`. Every statement and its parameters are logged through `System.Logger`
+     (`me.legrange.typelink.SqlDatabase`) at `DEBUG` before it runs.
    - `sql/unpack/Readers` reads columns per type, and `Unpack` collates them into objects or `RowN` via
      `TableMapper.assemble`.
 
@@ -169,11 +192,15 @@ db.from(Invoice.class)
   transaction. The `Link` chain for writes is `Update1`/`SetLink1`, `Link1.delete()` and friends. `Json` does not
   handle them. The `UPDATE` writes the assigned column unqualified on the left (PostgreSQL refuses a qualified one)
   and everything else qualified.
-- **Dialects**: `sql/generator/Dialect` holds the places where SQL differs: `limit(limit, offset)` and
-  `supportsFullOuterJoin()`. Its defaults are `LIMIT n OFFSET m` and `FULL OUTER JOIN`, which is what was emitted
-  before dialects existed. It is passed through `SqlGenerator.generate`, a `SqlDatabase` constructor and
-  `WithMapper.dialect(...)`. Only `Dialect.DEFAULT` exists, and there is no detection from `DatabaseMetaData` yet.
-  Add a method only when a real database needs it (`CONCAT` is deliberately not one).
+- **Dialects**: `sql/generator/Dialect` holds the places where SQL differs: `limit(limit, offset)`,
+  `supportsFullOuterJoin()`, `integerDivision()` and `epochTime(operand, unit)`. Its defaults are what was emitted
+  before dialects existed (`LIMIT n OFFSET m`, `FULL OUTER JOIN`, `/`; `epochTime` throws). `Dialect.H2`,
+  `Dialect.MARIADB` (also MySQL) and `Dialect.POSTGRESQL` are provided, and `Dialect.detect(DatabaseMetaData)` picks
+  one by product name. `SqlDatabase` resolves a `null` dialect (the builder's default since 2.1) lazily with
+  `detect`, the way it resolves the identifier quoter. It is passed through `SqlGenerator.generate`, a `SqlDatabase`
+  constructor and `WithMapper.dialect(...)`. Every new method needs a real implementation in all three dialects and
+  tests on all three databases. Add a method only when a real database needs it (`CONCAT` and `MOD` are
+  deliberately not ones: they are the same everywhere).
 
 - Sealed interfaces with exhaustive `switch` and pattern matching are used throughout. **When you add a subtype to
   `Value`, `Expression`, `SqlColumn`, `SqlClause` or similar, the compiler shows you every switch to update.**
@@ -198,6 +225,10 @@ db.from(Invoice.class)
   - `decoding/*` uses `CapturingDatabase`, which runs no SQL. They assert on `db.sql()`/`db.params()`, so they are
     fast and need no database.
   - `optional/*` uses a custom `OptionalMapper` for `Optional`-returning getters.
+  - `Test_7200_Arithmetic`, `Test_7210_EpochTime`, `Test_7220_TimeBuckets` (grouping a time series into buckets, the
+    query that motivated 2.1) and `Test_7230_FourColumnJoins` build their own tables per test the same way; their
+    generated-SQL side is `Test_5110_ArithmeticGrouping`, `Test_5120_IntegerDivisionAndModulo`, `Test_5130_EpochTime`.
+    Expected values are computed in Java over the rows read back.
   - The write tests (`Test_7100_Transactions`, `Test_7110_Delete`, `Test_7120_Update`, `Test_7130_Insert`) are
     `@TestTemplate`s too. They build their own tables per test (`@BeforeEach`), using `database/testing/WriteSupport`
     (DDL runner, the auto-increment key definition that differs per database, a database whose connections have
@@ -217,10 +248,19 @@ db.from(Invoice.class)
   `INSERT ... DEFAULT VALUES` (a table whose every column is generated is refused). `insertWithKey` relies on
   JDBC generated keys, read by position when the result has one column (H2, MariaDB) and by name when it has several
   (PostgreSQL returns every column).
-- **One SQL dialect so far.**
-  - The default `Dialect` uses `LIMIT n OFFSET m`, `CONCAT(...)` and `FULL OUTER JOIN`, so SQL Server and Oracle
-    (pre-12c syntax) are not supported until a dialect for them exists.
-  - The `fullJoin` test only runs its assertion on PostgreSQL; MariaDB has no FULL JOIN.
+- **Three dialects (H2, MariaDB/MySQL, PostgreSQL).**
+  - All of them use `LIMIT n OFFSET m` and `CONCAT(...)`, so SQL Server and Oracle (pre-12c syntax) are not
+    supported until a dialect for them exists.
+  - The `fullJoin` test only runs its assertion on PostgreSQL; MariaDB has no FULL JOIN (`Dialect.MARIADB` refuses it).
+- **Epoch counts depend on the session time zone.** An `Instant` is stored as JVM-local wall-clock time in a zone-less
+  column, and the dialects' epoch SQL reads the column in the session zone, so they agree only when the session zone is
+  the JVM's: true by default for PostgreSQL (driver sets it) and H2, and for MariaDB only with
+  `forceConnectionTimeZoneToSession=true` or matching server/JVM zones. A probe across zones showed `TIMESTAMPDIFF`
+  from `FROM_UNIXTIME(0)` is wrong across DST, and plain `EXTRACT(EPOCH FROM t)` on PostgreSQL/H2 treats the column as
+  UTC. MariaDB's `UNIX_TIMESTAMP` is NULL before 1970.
+- **Bug, not yet fixed: `from(A, B, C).list()` returns the tables reversed.** `Link.tables()` walks the chain
+  right-to-left and reverses the result, which also reverses the types inside one multi-table `FromLink`, so the
+  whole-row select lists `C, B, A` and `Row3.v1()` is a `C`. A `join` chain is unaffected. It was on 2.0 too.
 - **A captured variable is a bound constant everywhere a value lambda is read**, including as an operand of arithmetic
   (`c.id() * bump`) in a projection, a `where`, an `orderBy` and a `setExpr`. `ColumnResolver.column` takes an `Argument`
   for a table only when `isRowParameter()`, and `columns(Context, Lambda)` binds the lambda's captured values the way
@@ -246,6 +286,6 @@ db.from(Invoice.class)
 
 ## Known stale bits (cleanup candidates)
 
-- The class Javadoc of `Test_6040_LocalVariablesInLambdaBody`, `Test_6050_InstanceOfIsSilentlyWrong` and
-  `Test_6060_CrypticUnsupportedConstructMessages` says "this test currently fails". All three pass now.
+- The class Javadoc of `Test_6040_LocalVariablesInLambdaBody` and `Test_6050_InstanceOfIsSilentlyWrong` says "this
+  test currently fails". Both pass now. (`Test_6060`'s was rewritten in 2.1.)
 - The `CapturingDatabase` Javadoc example still shows `SELECT Invoice.*`; the generator now lists columns.
